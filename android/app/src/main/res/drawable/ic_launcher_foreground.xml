@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stick body with a play triangle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,30h32a4,4 0,0 1,4 4v36a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-36a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#1E2A4A"
+        android:pathData="M48,42v20l17,-10z" />
+    <!-- USB-C plug -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M46,74h16v6a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2z" />
+</vector>
