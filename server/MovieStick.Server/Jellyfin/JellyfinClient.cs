@@ -68,7 +68,7 @@ public sealed class JellyfinClient(HttpClient http)
         {
             using var _ = await http.SendAsync(request, ct);
         }
-        catch (HttpRequestException)
+        catch (Exception e) when (e is HttpRequestException || (e is TaskCanceledException && !ct.IsCancellationRequested))
         {
         }
     }
@@ -90,7 +90,7 @@ public sealed class JellyfinClient(HttpClient http)
         if (query.Recursive) parameters.Add("Recursive=true");
         if (!string.IsNullOrWhiteSpace(query.SearchTerm)) parameters.Add($"SearchTerm={Uri.EscapeDataString(query.SearchTerm.Trim())}");
         parameters.Add($"SortBy={query.SortBy}");
-        parameters.Add($"SortOrder={(query.Descending ? "Descending" : "Ascending")}");
+        parameters.Add($"SortOrder={query.SortOrder}");
         if (query.StartIndex is { } start) parameters.Add($"StartIndex={start}");
         if (query.Limit is { } limit) parameters.Add($"Limit={limit}");
         return GetAsync<ItemsResult>(device, "Items?" + string.Join('&', parameters), ct);
@@ -200,7 +200,8 @@ public sealed record ItemQuery
     public bool Recursive { get; init; }
     public string? SearchTerm { get; init; }
     public string SortBy { get; init; } = "SortName";
-    public bool Descending { get; init; }
+    /// <summary>One order per key of <see cref="SortBy"/>, e.g. "Descending,Ascending" (newest first, then A–Z).</summary>
+    public string SortOrder { get; init; } = "Ascending";
     public int? StartIndex { get; init; }
     public int? Limit { get; init; }
 }

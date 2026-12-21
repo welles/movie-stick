@@ -130,6 +130,16 @@ public class AuthTests
     }
 
     [Fact]
+    public async Task LogoutForgetsTheDeviceEvenWhenJellyfinHangs()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        app.Jellyfin.LogoutTimesOut = true;
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/api/auth/logout", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
     public async Task DeviceRemovedInJellyfinIsLoggedOut()
     {
         using var app = new TestApp();

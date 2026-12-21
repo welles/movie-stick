@@ -10,7 +10,7 @@ internal static partial class LibraryEndpoints
     private const int DefaultLimit = 100;
     private const int MaxLimit = 300;
 
-    [GeneratedRegex("^[0-9a-f]{32}$")]
+    [GeneratedRegex(@"\A[0-9a-f]{32}\z")]
     private static partial Regex ItemIdPattern();
 
     public static void MapLibraryEndpoints(this IEndpointRouteBuilder app)
@@ -78,21 +78,22 @@ internal static partial class LibraryEndpoints
             // Widths in steps of 100 px, so the cache does not fill with nearly identical sizes.
             var width = Math.Clamp((int)Math.Ceiling((maxWidth ?? 400) / 100.0) * 100, 100, 1920);
 
-            var file = await images.GetAsync(context.Device().Jellyfin, id, type, width, tag, ct);
-            if (file is null) return NotFound();
-            context.Response.Headers.CacheControl = tag is null ? "private, max-age=3600" : "private, max-age=31536000, immutable";
-            return Results.File(file, "image/jpeg");
+            var device = context.Device();
+            var image = await images.GetAsync(device.Jellyfin, device.UserId, id, type, width, tag, ct);
+            if (image is null) return NotFound();
+            context.Response.Headers.CacheControl = image.Cacheable ? "private, max-age=31536000, immutable" : "private, max-age=3600";
+            return image.File is not null ? Results.File(image.File, "image/jpeg") : Results.Bytes(image.Bytes!, "image/jpeg");
         });
     }
 
     private static async Task<IResult> ListAsync(HttpContext context, JellyfinClient jellyfin, string type, string? search, string? sort, int? start, int? limit, CancellationToken ct)
     {
         var device = context.Device();
-        var (sortBy, descending) = sort switch
+        var (sortBy, sortOrder) = sort switch
         {
-            "added" => ("DateCreated,SortName", true),
-            "year" => ("ProductionYear,SortName", true),
-            _ => ("SortName", false),
+            "added" => ("DateCreated,SortName", "Descending,Ascending"),
+            "year" => ("ProductionYear,SortName", "Descending,Ascending"),
+            _ => ("SortName", "Ascending"),
         };
         var result = await jellyfin.GetItemsAsync(device.Jellyfin, device.UserId, new ItemQuery
         {
@@ -100,7 +101,7 @@ internal static partial class LibraryEndpoints
             Recursive = true,
             SearchTerm = search,
             SortBy = sortBy,
-            Descending = descending,
+            SortOrder = sortOrder,
             StartIndex = Math.Max(start ?? 0, 0),
             Limit = Math.Clamp(limit ?? DefaultLimit, 1, MaxLimit),
         }, ct);
