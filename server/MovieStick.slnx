@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="MovieStick.Server/MovieStick.Server.csproj" />
+  <Project Path="MovieStick.Server.Tests/MovieStick.Server.Tests.csproj" />
+</Solution>

@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/*.db
+**/*.db-*
+**/dev-data/
+.git/
+.github/
+android/
+docs/
+result*
+.claude/
