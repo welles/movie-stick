@@ -9,3 +9,16 @@ Was sich während der Umsetzung entschieden hat und nicht schon in der [Spezifik
 - **Compose BOM 2026.09.00** statt der neuesten (2026.12.00): Diese verlangt `compileSdk` 37.1, Dev-Shell und CI haben wie notes-app Plattform 37.0.
 - **`minSdk` 30** (Android 11): dauerhafter Ordnerzugriff auf USB-Sticks über das Storage Access Framework funktioniert ab da verlässlich; Tablet (Android 14) und aktuelle Handys liegen weit darüber.
 - **Server-Adresse als `BuildConfig.DEFAULT_SERVER_URL`** (`http://10.0.5.5:50230`), in den Einstellungen überschreibbar.
+
+## Anmeldung und Katalog (Schritt 2)
+
+- **Jellyfin-Client mit dem Token des Geräts**: Jede Abfrage läuft mit dem Jellyfin-Token, das bei der Anmeldung des Geräts entstanden ist; Werte im `MediaBrowser`-Header sind URL-kodiert (am echten Server geprüft: „Test Gerät“ kommt richtig an).
+- **Erneute Anmeldung derselben Installation** ersetzt den Eintrag des Geräts samt Token; das alte Token gilt dann nicht mehr.
+- **Quick-Connect-Anfragen nur im Speicher**, höchstens 10 Minuten; das Geheimnis von Jellyfin verlässt den Server nie. Nach einem Neustart fängt die App mit einem neuen Code an.
+- **Fehlercodes für die App**: `not_logged_in`, `invalid_credentials`, `jellyfin_session_ended` (Gerät in Jellyfin gelöscht → hier abgemeldet), `jellyfin_unavailable` (502), `quick_connect_disabled`, `too_many_attempts` (429), jeweils mit deutscher Meldung.
+- **Katalog über Item-Typen statt Bibliotheken**: `IncludeItemTypes=Movie|Series|BoxSet` mit `Recursive=true` findet genau, was das Konto sieht, ohne die Bibliotheken zu kennen.
+- **Sortierung**: `name` (Standard), `added` (zuletzt hinzugefügt), `year`. Seitenweise mit `start`/`limit` (höchstens 300).
+- **Staffeln zählen nur vorhandene Folgen** (`IsMissing=false`); leere Staffeln entfallen.
+- **Bilder** werden als JPEG in 100-px-Breitenstufen (100–1920) unter `<Cache>/images` abgelegt, mit dem Bild-Tag im Namen; mit Tag sendet der Server `immutable`. Bilder brauchen das Geräte-Token wie alles andere.
+- **Originalsprache**: Jellyfin 12.4 liefert `OriginalLanguage`; die Spec nutzt sie jetzt für „Original“ (4.2).
+- **Relative Pfade** in der Konfiguration (lokale Entwicklung) werden beim Start absolut gemacht. Lokal immer mit dem Launch-Profil starten (`dotnet run --project MovieStick.Server`, Umgebung Development, Daten unter `dev-data/`); ohne es gelten die Pfade des Images (`/data`, `/cache`).
