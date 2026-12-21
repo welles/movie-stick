@@ -1,15 +1,14 @@
 using System.Net;
-using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace MovieStick.Server.Tests;
 
-public class HealthTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public class HealthTests
 {
     [Fact]
-    public async Task HealthzAnswersOk()
+    public async Task HealthzAnswersOkWithoutLogin()
     {
-        using var client = factory.CreateClient();
-        using var response = await client.GetAsync("/healthz");
+        using var app = new TestApp();
+        using var response = await app.CreateClient().GetAsync("/healthz");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 }

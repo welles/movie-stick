@@ -3,6 +3,10 @@
     <RootNamespace>MovieStick.Server</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="MovieStick.Server.Tests" />
   </ItemGroup>
 </Project>

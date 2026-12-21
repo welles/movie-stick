@@ -1,0 +1,147 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace MovieStick.Server.Tests;
+
+/// <summary>Jellyfin for the tests: answers the calls the service makes with small, hand-made data shaped like
+/// Jellyfin 12.4's answers. Tokens it has issued are valid until <see cref="Revoke"/>.</summary>
+public sealed class FakeJellyfin : HttpMessageHandler
+{
+    public const string UserId = "f00dbabe00000000000000000000aaaa";
+    public const string MovieId = "11111111111111111111111111111111";
+    public const string SeriesId = "22222222222222222222222222222222";
+    public const string Season1Id = "33333333333333333333333333333331";
+    public const string Season2Id = "33333333333333333333333333333332";
+    public const string CollectionId = "44444444444444444444444444444444";
+    public const string SecondMovieId = "55555555555555555555555555555555";
+
+    private readonly HashSet<string> validTokens = [];
+    private int tokenCounter;
+
+    public List<(HttpMethod Method, string PathAndQuery, string? Authorization)> Requests { get; } = [];
+    public bool QuickConnectConfirmed { get; set; }
+    public int ImageRequests { get; private set; }
+
+    public void Revoke(string token) => validTokens.Remove(token);
+    public IReadOnlyCollection<string> ValidTokens => validTokens;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var auth = request.Headers.TryGetValues("Authorization", out var values) ? values.Single() : null;
+        var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+        var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
+        lock (Requests) Requests.Add((request.Method, request.RequestUri.PathAndQuery, auth));
+
+        switch (path)
+        {
+            case "Users/AuthenticateByName":
+            {
+                var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
+                return body["Username"]!.GetValue<string>() == "mama" && body["Pw"]!.GetValue<string>() == "geheim"
+                    ? Json(AuthResult())
+                    : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
+            case "QuickConnect/Initiate":
+                return Json(new { Authenticated = false, Secret = "qc-secret", Code = "123456" });
+            case "QuickConnect/Connect":
+                return query["secret"] == "qc-secret"
+                    ? Json(new { Authenticated = QuickConnectConfirmed, Secret = "qc-secret", Code = "123456" })
+                    : new HttpResponseMessage(HttpStatusCode.NotFound);
+            case "Users/AuthenticateWithQuickConnect":
+                return QuickConnectConfirmed ? Json(AuthResult()) : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            case "Sessions/Logout":
+                validTokens.Remove(TokenOf(auth) ?? "");
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+
+        if (TokenOf(auth) is not { } token || !validTokens.Contains(token))
+            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+
+        if (path == "Items")
+        {
+            if (query["Ids"] is { } ids) return Json(Result(AllItems().Where(i => i["Id"]!.GetValue<string>() == ids)));
+            if (query["ParentId"] == CollectionId) return Json(Result(AllItems().Where(i => i["Type"]!.GetValue<string>() == "Movie")));
+            var type = query["IncludeItemTypes"];
+            var search = query["SearchTerm"];
+            var items = AllItems()
+                .Where(i => i["Type"]!.GetValue<string>() == type)
+                .Where(i => search is null || i["Name"]!.GetValue<string>().Contains(search, StringComparison.OrdinalIgnoreCase));
+            return Json(Result(items));
+        }
+        if (path == $"Shows/{SeriesId}/Seasons")
+            return Json(Result([
+                Item(Season1Id, "Staffel 1", "Season", extra: new() { ["IndexNumber"] = 1, ["SeriesId"] = SeriesId }),
+                Item(Season2Id, "Staffel 2", "Season", extra: new() { ["IndexNumber"] = 2, ["SeriesId"] = SeriesId }),
+            ]));
+        if (path == $"Shows/{SeriesId}/Episodes")
+            return Json(Result([
+                Episode("e1", Season1Id, 1, 1500), Episode("e2", Season1Id, 2, 1600), Episode("e3", Season2Id, 1, 1400),
+            ]));
+        if (path.StartsWith("Items/") && path.Contains("/Images/"))
+        {
+            ImageRequests++;
+            if (!path.StartsWith($"Items/{MovieId}/")) return new HttpResponseMessage(HttpStatusCode.NotFound);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xD9]) };
+        }
+        return new HttpResponseMessage(HttpStatusCode.NotFound);
+    }
+
+    private object AuthResult()
+    {
+        var token = $"jf-token-{Interlocked.Increment(ref tokenCounter)}";
+        validTokens.Add(token);
+        return new { User = new { Id = UserId, Name = "mama" }, AccessToken = token, ServerId = "server" };
+    }
+
+    private static string? TokenOf(string? auth)
+    {
+        if (auth is null) return null;
+        var marker = "Token=\"";
+        var start = auth.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0) return null;
+        start += marker.Length;
+        return Uri.UnescapeDataString(auth[start..auth.IndexOf('"', start)]);
+    }
+
+    private static List<JsonObject> AllItems() =>
+    [
+        Item(MovieId, "Das Boot", "Movie", extra: new()
+        {
+            ["OriginalTitle"] = "Das Boot", ["ProductionYear"] = 1981, ["RunTimeTicks"] = 89_640_000_000L,
+            ["Overview"] = "U-96 auf Feindfahrt.", ["OriginalLanguage"] = "de", ["Genres"] = new JsonArray("Krieg", "Drama"),
+            ["ImageTags"] = new JsonObject { ["Primary"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+            ["BackdropImageTags"] = new JsonArray("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            ["UserData"] = new JsonObject { ["Played"] = false, ["PlaybackPositionTicks"] = 600_000_000L },
+        }),
+        Item(SecondMovieId, "Heimat", "Movie", extra: new() { ["ProductionYear"] = 1984 }),
+        Item(SeriesId, "Babylon Berlin", "Series", extra: new() { ["ChildCount"] = 2, ["RecursiveItemCount"] = 3 }),
+        Item(CollectionId, "Boot Filmreihe", "BoxSet", extra: new() { ["ChildCount"] = 2 }),
+    ];
+
+    private static JsonObject Item(string id, string name, string type, Dictionary<string, JsonNode?>? extra = null)
+    {
+        var item = new JsonObject { ["Id"] = id, ["Name"] = name, ["Type"] = type, ["ServerId"] = "server" };
+        foreach (var (key, value) in extra ?? []) item[key] = value;
+        item["UserData"] ??= new JsonObject { ["Played"] = false, ["PlaybackPositionTicks"] = 0 };
+        return item;
+    }
+
+    private static JsonObject Episode(string id, string seasonId, int number, int seconds) =>
+        Item(id.PadLeft(32, '0'), $"Folge {number}", "Episode", new()
+        {
+            ["SeasonId"] = seasonId, ["IndexNumber"] = number, ["RunTimeTicks"] = seconds * TimeSpan.TicksPerSecond,
+        });
+
+    private static JsonObject Result(IEnumerable<JsonObject> items)
+    {
+        var array = new JsonArray(items.Select(i => (JsonNode)i.DeepClone()).ToArray());
+        return new JsonObject { ["Items"] = array, ["TotalRecordCount"] = array.Count, ["StartIndex"] = 0 };
+    }
+
+    private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
+    };
+}
