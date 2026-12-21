@@ -25,7 +25,7 @@ public class LibraryTests
         var request = app.Jellyfin.Requests.Last(r => r.PathAndQuery.StartsWith("/Items?"));
         Assert.Contains("IncludeItemTypes=Movie", request.PathAndQuery);
         Assert.Contains("SortBy=DateCreated,SortName", request.PathAndQuery);
-        Assert.Contains("SortOrder=Descending", request.PathAndQuery);
+        Assert.Contains("SortOrder=Descending,Ascending", request.PathAndQuery);
         Assert.Contains("SearchTerm=boot", request.PathAndQuery);
         Assert.Contains($"userId={FakeJellyfin.UserId}", request.PathAndQuery);
         Assert.Contains("Token=\"jf-token-1\"", request.Authorization);
@@ -59,6 +59,7 @@ public class LibraryTests
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/library/items/99999999999999999999999999999999")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/library/items/not-an-id")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/library/items/{FakeJellyfin.MovieId}%0A")).StatusCode);
     }
 
     [Fact]
@@ -92,19 +93,36 @@ public class LibraryTests
     }
 
     [Fact]
-    public async Task ImagesAreCachedPerTag()
+    public async Task ImagesAreCachedOnlyForTheCurrentTag()
     {
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
-        var url = $"/api/library/items/{FakeJellyfin.MovieId}/image?maxWidth=250&tag=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var current = $"/api/library/items/{FakeJellyfin.MovieId}/image?maxWidth=250&tag=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-        var first = await client.GetAsync(url);
+        var first = await client.GetAsync(current);
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal("image/jpeg", first.Content.Headers.ContentType!.MediaType);
         Assert.Contains("immutable", first.Headers.CacheControl!.ToString());
-        await client.GetAsync(url);
+        await client.GetAsync(current);
         Assert.Equal(1, app.Jellyfin.ImageRequests);
         Assert.Contains(app.Jellyfin.Requests, r => r.PathAndQuery.Contains("maxWidth=300"));
+
+        // Without a tag or with one that is not the item's current tag: answered, but not stored.
+        foreach (var url in new[]
+                 {
+                     $"/api/library/items/{FakeJellyfin.MovieId}/image",
+                     $"/api/library/items/{FakeJellyfin.MovieId}/image?tag=cccccccccccccccccccccccccccccccc",
+                 })
+        {
+            var before = app.Jellyfin.ImageRequests;
+            var response = await client.GetAsync(url);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.DoesNotContain("immutable", response.Headers.CacheControl!.ToString());
+            await client.GetAsync(url);
+            Assert.Equal(before + 2, app.Jellyfin.ImageRequests);
+        }
+        var files = Directory.GetFiles(Path.Combine(app.CachePath, "images"));
+        Assert.Single(files);
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/library/items/{FakeJellyfin.SeriesId}/image")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/library/items/{FakeJellyfin.MovieId}/image?type=Logo")).StatusCode);

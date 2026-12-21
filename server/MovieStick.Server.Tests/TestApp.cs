@@ -9,6 +9,8 @@ namespace MovieStick.Server.Tests;
 /// <summary>The server with a fake Jellyfin and its own temporary data and cache directories.</summary>
 public sealed class TestApp : WebApplicationFactory<Program>
 {
+    public string CachePath => Path.Combine(root, "cache");
+
     private readonly string root = Path.Combine(Path.GetTempPath(), "movie-stick-tests", Guid.NewGuid().ToString("N"));
 
     public FakeJellyfin Jellyfin { get; } = new();

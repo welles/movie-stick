@@ -22,6 +22,7 @@ public sealed class FakeJellyfin : HttpMessageHandler
 
     public List<(HttpMethod Method, string PathAndQuery, string? Authorization)> Requests { get; } = [];
     public bool QuickConnectConfirmed { get; set; }
+    public bool LogoutTimesOut { get; set; }
     public int ImageRequests { get; private set; }
 
     public void Revoke(string token) => validTokens.Remove(token);
@@ -52,6 +53,7 @@ public sealed class FakeJellyfin : HttpMessageHandler
             case "Users/AuthenticateWithQuickConnect":
                 return QuickConnectConfirmed ? Json(AuthResult()) : new HttpResponseMessage(HttpStatusCode.Unauthorized);
             case "Sessions/Logout":
+                if (LogoutTimesOut) throw new TaskCanceledException("timeout");
                 validTokens.Remove(TokenOf(auth) ?? "");
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
