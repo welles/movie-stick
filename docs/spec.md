@@ -153,7 +153,7 @@ Wie notes-app (`docs/decisions.md`, „Update aus der App“), vereinfacht auf e
 
   Spurauswahl und Markierung (abgeleitet aus einer Stichprobe der Bibliothek):
   - Sprache über die ISO-639-Tags (`ger`/`deu`/`de`); sie sind in der Bibliothek durchweg gesetzt.
-  - „Original“ ist die Sprache der ersten Tonspur, die nicht Deutsch ist (Jellyfin kennt die Originalsprache nicht); gibt es keine, ist Deutsch das Original.
+  - „Original“ ist die Sprache aus `OriginalLanguage` in Jellyfin (ISO 639-1, z. B. `en`; Jellyfin 12.4 liefert sie mit). Fehlt sie oder hat die Datei keine Tonspur in dieser Sprache, gilt die Sprache der ersten Tonspur, die nicht Deutsch ist; gibt es keine, ist Deutsch das Original.
   - **Hauptspur** je Sprache: unter den Spuren ohne Audiodeskription oder Kommentar im Titel (`Audio Description`, `Audiodeskription`, `Hörfilm`, `Commentary`, `Kommentar`, `AD`) die mit `default`-Markierung, sonst die erste. Sie steht vorn und ist als Standard markiert (bei „Deutsch + Original“ die deutsche).
   - Audiodeskription und Kommentar stehen hinten, nie als Standard, und bekommen einen eindeutigen Titel („Deutsch – Audiodeskription“, „Englisch – Kommentar“). Die übrigen Spuren heißen nach Sprache und Kanälen der Quelle („Deutsch“, „Deutsch 2“), damit der Player sie unterscheidbar anzeigt.
   - Erzwungene Untertitel: `forced`-Markierung **oder** „forced“ im Titel (z. B. `[ForcedNarrative]`, `de--forced--`). Bei PGS ohne beides gilt eine Spur als erzwungen, wenn sie weniger als ein Viertel der Einblendungen der vollständigen Spur derselben Sprache hat (Pakete zählen mit ffprobe). Erkannte werden in der Datei als `forced` markiert und heißen „Deutsch (nur Fremdsprachiges)“; `[CC]`/SDH-Spuren heißen „Deutsch (für Hörgeschädigte)“.
