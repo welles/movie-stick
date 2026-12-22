@@ -331,7 +331,7 @@ private fun DetailPane(vm: CatalogViewModel, detail: CatalogViewModel.Detail, mo
             items(detail.movies, key = { it.id }) { movie ->
                 HorizontalDivider()
                 Row(
-                    Modifier.fillMaxWidth().clickable { vm.open(movie) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().clickable { vm.open(movie, nested = true) }.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ServerImage(

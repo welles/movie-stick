@@ -87,4 +87,57 @@ class ServerApiTest {
         assertFalse(reachable(HttpStatusCode.OK, """{"status":"down"}"""))
         assertFalse(reachable(HttpStatusCode.Found, "", headersOf(HttpHeaders.Location, "http://portal.test/login")))
     }
+
+    private suspend fun readAll(reader: dev.welles.moviestick.data.download.ChunkReader): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8)
+        while (true) {
+            val n = reader.read(buffer)
+            if (n < 0) break
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun variantFileAsksForTheRestAndSaysWhetherItGotIt() = runTest {
+        var range: String? = "unset"
+        var status = HttpStatusCode.PartialContent
+        val engine = MockEngine { request ->
+            assertEquals("/api/variants/v%201/file", request.url.encodedPath)
+            range = request.headers[HttpHeaders.Range]
+            respond("rest of it".encodeToByteArray(), status)
+        }
+        val api = ServerApi(ServerApi.httpClient(engine), connection)
+        val (partial, bytes) = api.variantFile("v 1", 10) { partial, reader -> partial to readAll(reader) }
+        assertEquals("bytes=10-", range)
+        assertTrue(partial)
+        assertEquals("rest of it", bytes.decodeToString())
+
+        status = HttpStatusCode.OK
+        assertFalse(api.variantFile("v 1", 10) { partial, _ -> partial })
+        api.variantFile("v 1", 0) { _, _ -> }
+        assertEquals(null, range)
+    }
+
+    @Test
+    fun variantFileErrorsComeAsApiExceptionsAndTheBlocksOwnUnchanged() = runTest {
+        var status = HttpStatusCode.NotFound
+        val engine = MockEngine { respond("""{"error":"not_found","message":"Gibt es nicht."}""", status, json) }
+        val api = ServerApi(ServerApi.httpClient(engine), connection)
+        try {
+            api.variantFile("v1", 0) { _, _ -> }
+            fail("no exception")
+        } catch (e: ApiException) {
+            assertEquals(404, e.status)
+            assertEquals("not_found", e.code)
+        }
+        status = HttpStatusCode.OK
+        try {
+            api.variantFile("v1", 0) { _, _ -> throw java.io.IOException("stick gone") }
+            fail("no exception")
+        } catch (e: java.io.IOException) {
+            assertEquals("stick gone", e.message)
+        }
+    }
 }

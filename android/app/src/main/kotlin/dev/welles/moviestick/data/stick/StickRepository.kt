@@ -49,14 +49,14 @@ class StickRepository(
     private val context: Context,
     private val dao: StickIndexDao,
     private val scope: CoroutineScope,
-) {
+) : dev.welles.moviestick.data.download.DownloadStick {
     private val prefs = context.getSharedPreferences("stick", Context.MODE_PRIVATE)
     private val resolver = context.contentResolver
     private val json = Json { ignoreUnknownKeys = true }
     private val scanning = Mutex()
 
     private val _state = MutableStateFlow<StickState>(if (treeUri == null) StickState.NotChosen else StickState.Reading)
-    val state: StateFlow<StickState> = _state.asStateFlow()
+    override val state: StateFlow<StickState> = _state.asStateFlow()
 
     private val treeUri: Uri? get() = prefs.getString(KEY_TREE, null)?.let(Uri::parse)
 
@@ -107,7 +107,7 @@ class StickRepository(
     private val pending = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Reads the stick again (start, plugged in, after a download). Requests while a scan is waiting are merged. */
-    fun refresh() {
+    override fun refresh() {
         if (!pending.compareAndSet(false, true)) return
         scope.launch {
             scanning.withLock {
@@ -117,7 +117,7 @@ class StickRepository(
         }
     }
 
-    suspend fun scan() = scanning.withLock { scanSafely() }
+    override suspend fun scan() = scanning.withLock { scanSafely() }
 
     /** A stick can vanish or refuse writing at any moment (pulled out, write-protected, full): then it counts as
      *  missing, or keeps its last content, never crashes the app. */
@@ -165,7 +165,7 @@ class StickRepository(
 
     /** The stick's MovieStick folder and a writer for it, for downloads; null if no stick is there. Throws
      *  [StickNotWritableException] or [StickUnreadableException] like a scan. */
-    fun openForWriting(): Pair<StickNode, StickWriter>? {
+    override fun openForWriting(): Pair<StickNode, StickWriter>? {
         val tree = treeUri ?: return null
         val top = SafStickNode.root(resolver, tree) ?: return null
         val writer = SafStickWriter(resolver, tree)
@@ -173,10 +173,10 @@ class StickRepository(
     }
 
     /** Free bytes on the stick, null if unknown. */
-    fun freeBytes(): Long? = treeUri?.let { space(it).first }
+    override fun freeBytes(): Long? = treeUri?.let { space(it).first }
 
     /** Deletes a file by its uri (an unfinished download from the index). */
-    fun delete(uri: String): Boolean =
+    override fun delete(uri: String): Boolean =
         runCatching { DocumentsContract.deleteDocument(resolver, Uri.parse(uri)) }.getOrDefault(false)
 
     /** Free and total space of the stick (null if unknown): from its storage volume's folder (the tree's root id is

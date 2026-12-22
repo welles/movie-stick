@@ -1,0 +1,263 @@
+package dev.welles.moviestick.data
+
+import dev.welles.moviestick.data.api.ApiException
+import dev.welles.moviestick.data.api.CollectionDetails
+import dev.welles.moviestick.data.api.ItemDetails
+import dev.welles.moviestick.data.api.JobInfo
+import dev.welles.moviestick.data.download.ChunkReader
+import dev.welles.moviestick.data.download.DownloadApi
+import dev.welles.moviestick.data.download.DownloadRunner
+import dev.welles.moviestick.data.download.DownloadSession
+import dev.welles.moviestick.data.download.DownloadStick
+import dev.welles.moviestick.data.download.DownloadTrigger
+import dev.welles.moviestick.data.download.RunResult
+import dev.welles.moviestick.data.stick.ItemMetadata
+import dev.welles.moviestick.data.stick.StickIndexer
+import dev.welles.moviestick.data.stick.StickItem
+import dev.welles.moviestick.data.stick.StickNode
+import dev.welles.moviestick.data.stick.StickState
+import dev.welles.moviestick.data.stick.StickWriter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.security.MessageDigest
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+class DownloadRunnerTest {
+    private val device = "11111111-2222-3333-4444-555555555555"
+
+    private fun bytesOf(id: String, size: Int = 200_000) = ByteArray(size) { (it + id.hashCode()).toByte() }
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private inner class FakeApi : DownloadApi {
+        var reachable = true
+        val jobList = mutableListOf<JobInfo>()
+        val files = mutableMapOf<String, ByteArray>()
+        val items = mutableMapOf<String, StickItem>()
+        /** Errors for a variant's file, or for every attempt up to a count (corrupt). */
+        val fileErrors = mutableMapOf<String, ApiException>()
+        val corruptTimes = mutableMapOf<String, Int>()
+        val confirmed = mutableListOf<String>()
+
+        fun add(id: String, name: String, state: String = "ready", size: Int = 200_000) {
+            val bytes = bytesOf(id, size)
+            files["v$id"] = bytes
+            items["v$id"] = StickItem(
+                item = ItemMetadata(jellyfinId = id, type = "movie", name = name, year = 2000),
+                quality = "medium", sizeBytes = bytes.size.toLong(), sha256 = sha(bytes),
+            )
+            jobList += JobInfo("j$id", id, id, "movie", name, state = state, bytes = bytes.size.toLong(), variantId = "v$id")
+        }
+
+        override suspend fun isReachable(timeoutMillis: Long) = reachable
+        override suspend fun jobs() = jobList.toList()
+        override suspend fun variantItem(variantId: String) = fileErrors[variantId]?.let { throw it } ?: items.getValue(variantId)
+        override suspend fun <T> variantFile(variantId: String, offset: Long, block: suspend (Boolean, ChunkReader) -> T): T {
+            fileErrors[variantId]?.let { throw it }
+            val bytes = files.getValue(variantId).copyOfRange(offset.toInt(), files.getValue(variantId).size)
+            val corruptLeft = corruptTimes[variantId] ?: 0
+            if (corruptLeft > 0) {
+                corruptTimes[variantId] = corruptLeft - 1
+                bytes[bytes.size - 1] = (bytes[bytes.size - 1] + 1).toByte()
+            }
+            var position = 0
+            return block(offset > 0) { buffer ->
+                if (position >= bytes.size) return@block -1
+                val n = minOf(buffer.size, bytes.size - position)
+                bytes.copyInto(buffer, 0, position, position + n)
+                position += n
+                n
+            }
+        }
+        override suspend fun image(itemId: String, maxWidth: Int): ByteArray? = null
+        override suspend fun item(itemId: String) = ItemDetails(itemId, "series", "Serie")
+        override suspend fun collection(collectionId: String) = CollectionDetails(ItemDetails(collectionId, "collection", "S"), emptyList())
+        override suspend fun downloaded(jobId: String) {
+            confirmed += jobId
+            jobList.replaceAll { if (it.id == jobId) it.copy(state = "downloaded") else it }
+        }
+        override suspend fun stickRemoved(itemIds: List<String>) = Unit
+    }
+
+    /** Writes fail for names containing [refused] (a name the stick does not take). */
+    private class PickyWriter(root: MemoryNode, private val refused: String?) : StickWriter by MemoryWriter(root = root) {
+        override fun createFile(parent: StickNode, name: String): StickNode {
+            if (refused != null && name.contains(refused)) throw java.io.IOException("refused")
+            return (parent as MemoryNode).file(name)
+        }
+    }
+
+    private inner class FakeStick : DownloadStick {
+        val root = MemoryNode("MovieStick")
+        var present = true
+        var free: Long? = null
+        var refused: String? = null
+        override val state = MutableStateFlow<StickState>(StickState.Reading)
+        override suspend fun scan() {
+            state.value = if (present) StickState.Ready(StickIndexer.index(root, "stick"), free, null, false) else StickState.Missing
+        }
+        override fun refresh() = Unit
+        override fun openForWriting(): Pair<StickNode, StickWriter>? = if (present) root to PickyWriter(root, refused) else null
+        override fun freeBytes() = free
+        override fun delete(uri: String): Boolean {
+            fun find(node: MemoryNode): MemoryNode? =
+                if (node.uri == uri) node else node.children().firstNotNullOfOrNull { find(it as MemoryNode) }
+            val node = find(root) ?: return false
+            return root.parentOf(node)?.remove(node) ?: false
+        }
+    }
+
+    private class FakeTrigger : DownloadTrigger {
+        var nows = 0
+        val laters = mutableListOf<Duration>()
+        override fun now() { nows++ }
+        override fun later(delay: Duration) { laters += delay }
+    }
+
+    private val session = object : DownloadSession {
+        override val deviceId = device
+        override var token: String? = "t"
+        override fun load() = Unit
+    }
+
+    private var now = 1_000_000_000L
+    private val api = FakeApi()
+    private val stick = FakeStick()
+    private val trigger = FakeTrigger()
+    private val runner = DownloadRunner(api, session, stick, trigger, clock = { now })
+
+    @Test
+    fun readyFilesGoOnTheStickAndALaterRunWaitsForTheRest() = runTest {
+        api.add("a", "Alpha")
+        api.add("b", "Beta", state = "transcoding")
+        assertEquals(RunResult.DONE, runner.run())
+        assertEquals(listOf("ja"), api.confirmed)
+        assertNotNull(stick.root.at("Filme/Alpha (2000)/item.json"))
+        assertEquals(listOf(30.seconds), trigger.laters)
+        assertNull(runner.status.value.paused)
+    }
+
+    @Test
+    fun aCallerThatKeepsWaitingGetsWaitingAndOnlyAFallback() = runTest {
+        api.add("b", "Beta", state = "queued")
+        assertEquals(RunResult.WAITING, runner.run(keepWaiting = { true }))
+        assertEquals(listOf(DownloadRunner.WAIT_FALLBACK), trigger.laters)
+    }
+
+    @Test
+    fun awayFromHomeItLooksAgainOnlyWithOpenJobs() = runTest {
+        api.reachable = false
+        runner.run()
+        assertEquals(DownloadRunner.AWAY, runner.status.value.paused)
+        assertTrue(trigger.laters.isEmpty())
+
+        api.reachable = true
+        api.add("b", "Beta", state = "queued")
+        runner.run()
+        trigger.laters.clear()
+        api.reachable = false
+        runner.run()
+        assertEquals(listOf(15.minutes), trigger.laters)
+    }
+
+    @Test
+    fun aFileGoneFromTheCacheIsSkippedAndOtherErrorsFailOnlyThatTitle() = runTest {
+        api.add("a", "Alpha")
+        api.add("b", "Beta")
+        api.add("c", "Gamma")
+        api.fileErrors["va"] = ApiException("not_found", "weg", 404)
+        api.fileErrors["vb"] = ApiException("broken", "Kaputt", 500)
+        runner.run()
+        assertEquals(listOf("jc"), api.confirmed)
+        assertEquals(mapOf("jb" to "Kaputt"), runner.status.value.failed)
+    }
+
+    @Test
+    fun aBrokenFileIsLoadedOnceMoreThenFails() = runTest {
+        api.add("a", "Alpha")
+        api.add("b", "Beta")
+        api.corruptTimes["va"] = 1
+        api.corruptTimes["vb"] = 2
+        runner.run()
+        assertEquals(listOf("ja"), api.confirmed)
+        assertEquals(setOf("jb"), runner.status.value.failed.keys)
+        // No part left of the failed one.
+        assertTrue(stick.root.at("Filme/Beta (2000)")!!.children().isEmpty())
+    }
+
+    @Test
+    fun aNameTheStickRefusesFailsThatTitleAndTheOthersGoOn() = runTest {
+        api.add("a", "Alpha")
+        api.add("b", "Beta")
+        stick.refused = "Alpha"
+        runner.run()
+        assertEquals(listOf("jb"), api.confirmed)
+        assertEquals(setOf("ja"), runner.status.value.failed.keys)
+    }
+
+    @Test
+    fun aPulledStickPausesTheRun() = runTest {
+        api.add("a", "Alpha")
+        stick.present = false
+        runner.run()
+        assertEquals(DownloadRunner.INSERT, runner.status.value.paused)
+        assertTrue(api.confirmed.isEmpty())
+    }
+
+    @Test
+    fun aFullStickPausesAndBlocksKicksOnlyForAWhile() = runTest {
+        api.add("a", "Alpha")
+        stick.free = 1_000
+        runner.run()
+        assertEquals(DownloadRunner.FULL, runner.status.value.paused)
+        assertFalse(runner.wouldTransfer(api.jobList))
+        // Space may be freed unnoticed (on a computer): after a while the job list may start a run again.
+        now += DownloadRunner.BLOCKING_PAUSE
+        assertTrue(runner.wouldTransfer(api.jobList))
+        stick.free = null
+        runner.run()
+        assertEquals(listOf("ja"), api.confirmed)
+    }
+
+    @Test
+    fun cancellingAnInterruptedJobDeletesItsPart() = runTest {
+        api.add("a", "Alpha")
+        val folder = stick.root.dir("Filme").dir("Alpha (2000)")
+        folder.file(StickIndexer.partName("Alpha (2000).mkv", device), "half")
+        var told = false
+        runner.cancel(api.jobList.single()) { told = true }
+        assertTrue(told)
+        assertTrue(folder.children().isEmpty())
+        assertFalse(runner.wouldTransfer(api.jobList))
+    }
+
+    @Test
+    fun aCancelTheServerRefusesLeavesTheJobToTransfer() = runTest {
+        api.add("a", "Alpha")
+        val folder = stick.root.dir("Filme").dir("Alpha (2000)")
+        folder.file(StickIndexer.partName("Alpha (2000).mkv", device), "half")
+        try {
+            runner.cancel(api.jobList.single()) { throw ApiException("offline", "weg") }
+        } catch (e: ApiException) {
+            // expected
+        }
+        assertEquals(1, folder.children().size)
+        assertTrue(runner.wouldTransfer(api.jobList))
+    }
+
+    @Test
+    fun withoutLoginNothingHappens() = runTest {
+        api.add("a", "Alpha")
+        session.token = null
+        runner.run()
+        assertTrue(api.confirmed.isEmpty())
+        assertTrue(trigger.laters.isEmpty())
+    }
+}

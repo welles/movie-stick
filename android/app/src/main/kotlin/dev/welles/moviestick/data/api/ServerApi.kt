@@ -52,7 +52,7 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
     /** True if this server answers within [timeoutMillis]: the device is at home (spec 6.1). Any answer is not
      *  enough: a captive portal or another device at the address must not count as home, as the token and the
      *  password go out to it next. Redirects are not followed (see [httpClient]). */
-    suspend fun isReachable(timeoutMillis: Long = 3_000): Boolean = try {
+    override suspend fun isReachable(timeoutMillis: Long): Boolean = try {
         val response = http.get(url("/healthz")) { timeout { requestTimeoutMillis = timeoutMillis; connectTimeoutMillis = timeoutMillis } }
         response.status.value == 200 && JsonFormat.decodeFromString<Health>(response.bodyAsText()).status == "ok"
     } catch (e: Exception) {

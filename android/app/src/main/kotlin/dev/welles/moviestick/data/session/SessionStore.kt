@@ -23,7 +23,7 @@ data class Account(val userId: String, val userName: String)
 /** Device id, server address and login (spec 4.1). The device token is encrypted with a key in the Android
  *  Keystore; the device id stays for the life of the installation (also across logins), as the server keys the
  *  installation's state by it. */
-class SessionStore(context: Context) : ServerConnection, LoginStore {
+class SessionStore(context: Context) : ServerConnection, LoginStore, dev.welles.moviestick.data.download.DownloadSession {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
     private val appContext = context.applicationContext
     private var keysetFailureCounted = false
@@ -82,7 +82,7 @@ class SessionStore(context: Context) : ServerConnection, LoginStore {
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
     /** Reads the stored login. Opens the Keystore (IPC, can be slow right after boot): call it off the main thread. */
-    fun load() = synchronized(this) {
+    override fun load() = synchronized(this) {
         if (_loaded.value) return
         _account.value = readAccount()
         _loaded.value = true
