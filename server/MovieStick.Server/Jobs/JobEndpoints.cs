@@ -12,11 +12,6 @@ internal static class JobEndpoints
 {
     private static readonly JsonSerializerOptions Json = TranscodeQueue.Json;
 
-    /// <summary>Choosing and cancelling are check-then-change (skip what the device has, reuse a shared file, drop a
-    /// file nobody waits for): one at a time, so a double tap, two devices choosing the same new film, or a cancel
-    /// while another device chooses that film cannot collide.</summary>
-    private static readonly SemaphoreSlim ChangeLock = new(1, 1);
-
     public static void MapJobEndpoints(this IEndpointRouteBuilder app)
     {
         var jobs = app.MapGroup("/api/jobs").RequireAuthorization();
@@ -42,14 +37,14 @@ internal static class JobEndpoints
             if (!JellyfinIds.IsValid(body.ItemId)) return NotFound();
             if (Parse(body.Quality, body.Languages) is not ({ } profile, { } mode)) return InvalidSetting();
             var device = context.Device();
-            await ChangeLock.WaitAsync(ct);
+            await JobLock.Semaphore.WaitAsync(ct);
             try
             {
                 return await CreateJobsAsync(body, profile, mode, device, planner, db, queue, time, ct);
             }
             finally
             {
-                ChangeLock.Release();
+                JobLock.Semaphore.Release();
             }
         });
 
@@ -64,7 +59,7 @@ internal static class JobEndpoints
 
         jobs.MapDelete("/{id}", async (string id, HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
         {
-            await ChangeLock.WaitAsync(ct);
+            await JobLock.Semaphore.WaitAsync(ct);
             try
             {
                 var job = await db.Jobs.SingleOrDefaultAsync(j => j.Id == id && j.DeviceId == context.Device().Device.Id, ct);
@@ -79,7 +74,7 @@ internal static class JobEndpoints
             }
             finally
             {
-                ChangeLock.Release();
+                JobLock.Semaphore.Release();
             }
         });
 
@@ -247,17 +242,17 @@ internal static class JobEndpoints
         return Results.Ok(new CreateJobsResponse(created.Select(j => ToInfo(j, queue)).ToList(), plan.Items.Count - created.Count, estimated));
     }
 
-    /// <summary>Runs a handler that changes a variant's state under <see cref="ChangeLock"/>.</summary>
+    /// <summary>Runs a handler that changes a variant's state under <see cref="JobLock"/>.</summary>
     private static async Task<IResult> LockedAsync(Func<Task<IResult>> handler, CancellationToken ct)
     {
-        await ChangeLock.WaitAsync(ct);
+        await JobLock.Semaphore.WaitAsync(ct);
         try
         {
             return await handler();
         }
         finally
         {
-            ChangeLock.Release();
+            JobLock.Semaphore.Release();
         }
     }
 

@@ -111,10 +111,11 @@ public class TranscodePlanTests
     [Fact]
     public void VideoDurationComesFromTheMatroskaTag()
     {
-        var json = """{"streams":[{"index":0,"codec_type":"video","codec_name":"h264","tags":{"DURATION":"01:02:03.500000000"}},{"index":1,"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"3800.0","size":"100"}}""";
+        var json = """{"streams":[{"index":0,"codec_type":"video","codec_name":"h264","tags":{"DURATION":"01:02:03.500000000"}},{"index":1,"codec_type":"audio","codec_name":"aac"},{"index":2,"codec_type":"video","codec_name":"hevc","tags":{"DURATION-eng":"00:10:00.000000000"}}],"format":{"duration":"3800.0","size":"100"}}""";
         var media = System.Text.Json.JsonSerializer.Deserialize<FfprobeOutput>(json)!.ToMediaInfo();
         Assert.Equal(3723.5, media.VideoDurationSeconds, 3);
         Assert.Equal(3800, media.DurationSeconds);
+        Assert.Equal(600, media.Streams[2].DurationSeconds);
     }
 
     [Theory]

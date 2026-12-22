@@ -210,10 +210,15 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
             progress.TryRemove(variantId, out _);
         }
 
-        // Outside the transcode's error handling: a failure while removing other files must not cost this one.
+        // Outside the transcode's error handling: a failure while removing other files must not cost this one. In a
+        // fresh scope (nothing left over from a failed save) and under the job lock (a file chosen meanwhile stays).
         try
         {
-            await cleaner.EvictAsync(CancellationToken.None);
+            await JobLock.RunAsync(async () =>
+            {
+                using var evictScope = scopes.CreateScope();
+                await evictScope.ServiceProvider.GetRequiredService<CacheCleaner>().EvictAsync(CancellationToken.None);
+            });
         }
         catch (Exception e)
         {
