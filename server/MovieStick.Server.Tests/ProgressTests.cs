@@ -182,12 +182,45 @@ public class ProgressTests
         Assert.False(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AdoptedStateSentBackDoesNotUndoMarkAsUnwatched(bool adoptedThroughGet)
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        var finishedOnTv = Morning.AddHours(2);
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = JellyfinState(0, true, finishedOnTv);
+
+        // The app takes Jellyfin's state, with Jellyfin's time.
+        if (adoptedThroughGet)
+            await client.GetFromJsonAsync<JsonArray>($"/api/progress?ids={FakeJellyfin.MovieId}");
+        else
+            await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 600, played = false, updatedAt = Morning });
+
+        // At home it is marked unwatched (Jellyfin clears its date), then the app sends the adopted state back.
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = new JsonObject { ["Played"] = false, ["PlaybackPositionTicks"] = 0L };
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = true, updatedAt = finishedOnTv });
+
+        Assert.Equal("jellyfin", result.Single()!["source"]!.GetValue<string>());
+        Assert.False(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
+    }
+
     [Fact]
     public async Task AbsurdPositionsAreRejected()
     {
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
         var response = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 1_000_000_000_000L, played = false, updatedAt = Morning } } });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task TimesBefore2020AreRejected()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        var response = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = new DateTimeOffset(1970, 1, 1, 0, 1, 0, TimeSpan.Zero) } } });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
