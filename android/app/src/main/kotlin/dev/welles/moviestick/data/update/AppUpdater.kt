@@ -183,6 +183,20 @@ class AppUpdater(
         }
         prefs.edit { remove(KEY_AFTER_PERMISSION) }
         launch {
+            // The offer may be old (server updated since, app kept open): the APK there now is checked against what
+            // the server says now. Not reachable: tried with the known one, which fails or works by itself.
+            val current = try {
+                latest()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                release
+            }
+            if (current == null || current.versionCode <= versionCode) {
+                _state.value = UpdateState.UpToDate
+                return@launch
+            }
+            val release = current
             val file = try {
                 download(release)
             } catch (e: CancellationException) {

@@ -146,6 +146,10 @@ class StickEraserTest {
         assertEquals(setOf("e3"), StickEraser.delete(root, MemoryWriter(root = root), content.titles.filter { it.id == "e3" }, emptySet(), tidy = false))
         assertNotNull(root.at("Serien/Babylon Berlin/Staffel 02"))
         assertNull(root.at("Serien/Babylon Berlin/Staffel 02/S02E01 - Folge 1.mkv"))
+        // A later deletion without a run tidies the folder left behind.
+        assertEquals(setOf("m1"), erase(root, "m1"))
+        assertNull(root.at("Serien/Babylon Berlin/Staffel 02"))
+        assertNotNull(root.at("Serien/Babylon Berlin/Staffel 01"))
     }
 
     @Test

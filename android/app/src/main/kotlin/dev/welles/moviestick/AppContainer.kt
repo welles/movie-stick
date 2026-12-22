@@ -133,8 +133,8 @@ class AppContainer(context: Context) {
     /** Deletes titles from the stick (spec 3.4); at home the server hears of it right away (a download run reports
      *  titles missing from the stick), away with the next run at home. Returns how many were deleted. */
     suspend fun deleteFromStick(ids: Set<String>): Int {
-        // No tidying of folders while a transfer may be about to write into one.
-        val deleted = stick.deleteTitles(ids, tidy = downloads.status.value.transfer == null)
+        // No tidying of folders while a download run may be about to write into one.
+        val deleted = stick.deleteTitles(ids, tidy = { !downloads.busy })
         if (deleted > 0 && home.place.value == Place.Home) scheduler.now()
         return deleted
     }

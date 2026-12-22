@@ -157,7 +157,7 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
     fun movieTile(movie: StickTitle) = tile(movie, movie.item.item.name, movie.posterUri, movie.item.item.year?.toString())
 
     // Deleted (here or by another device): back to the list.
-    LaunchedEffect(content, openSeries, openCollection) {
+    LaunchedEffect(content, stick.refreshing, openSeries, openCollection) {
         if (stick.refreshing) return@LaunchedEffect
         if (openSeries != null && content.series.none { it.info.jellyfinId == openSeries }) openSeries = null
         if (openCollection != null && content.collections.none { it.info.jellyfinId == openCollection }) openCollection = null

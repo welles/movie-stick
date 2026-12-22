@@ -17,8 +17,9 @@ object StickEraser {
         remaining: Set<String>,
         /** Filled as titles go, so the ids already deleted survive an error part-way (stick pulled out). */
         deleted: MutableSet<String> = mutableSetOf(),
-        /** Remove folders left empty. Off while a transfer runs: it may be about to write into one of them (its
-         *  folder exists, its part file not yet); empty folders are harmless and go with a later deletion. */
+        /** Remove movie, season and series folders holding nothing but posters and info files, also ones left by an
+         *  earlier deletion. Off while a download run is busy: it may be about to write into one of them (its folder
+         *  exists, its part file not yet); empty folders are harmless (the index skips them). */
         tidy: Boolean = true,
     ): Set<String> {
         if (titles.isEmpty()) return deleted
@@ -39,17 +40,16 @@ object StickEraser {
         }
 
         root.child(StickIndexer.MOVIES)?.children()?.filter { it.isDirectory }?.forEach { folder ->
-            if (eraseIn(folder) && tidy) removeIfOnly(folder, writer, setOf(POSTER))
+            eraseIn(folder)
+            // Every folder left with nothing in it, also from an earlier deletion during a transfer.
+            if (tidy) removeIfOnly(folder, writer, setOf(POSTER))
         }
         root.child(StickIndexer.SERIES)?.children()?.filter { it.isDirectory }?.forEach { series ->
-            var touched = false
             series.children().filter { it.isDirectory }.forEach { season ->
-                if (eraseIn(season)) {
-                    touched = true
-                    if (tidy) removeIfOnly(season, writer, setOf(POSTER))
-                }
+                eraseIn(season)
+                if (tidy) removeIfOnly(season, writer, setOf(POSTER))
             }
-            if (touched && tidy) removeIfOnly(series, writer, setOf(POSTER, SERIES_FILE))
+            if (tidy) removeIfOnly(series, writer, setOf(POSTER, SERIES_FILE))
         }
         // Collections without any of their movies left: their folder would only hold the info.
         if (deleted.isNotEmpty() && tidy) {
