@@ -38,8 +38,8 @@ class AppContainer(context: Context) {
     val downloads = DownloadRunner(api, session, stick, scheduler)
     val progress = dev.welles.moviestick.data.progress.ProgressRepository(database.progress(), api)
     val trackChoices = dev.welles.moviestick.data.progress.TrackChoices(context)
-    /** Whether a player is on screen: a loaded update then waits instead of ending the film. */
-    /** Players started and not stopped (a quick double tap may start two). */
+    /** Players started and not stopped (a quick double tap may start two): a loaded update then waits instead of
+     *  ending the film. */
     val playersVisible = java.util.concurrent.atomic.AtomicInteger()
     /** Deletions running on the stick. */
     private val deletions = java.util.concurrent.atomic.AtomicInteger()

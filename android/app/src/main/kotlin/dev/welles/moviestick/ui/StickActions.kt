@@ -96,6 +96,7 @@ fun UpdateCard(app: AppViewModel, modifier: Modifier = Modifier, always: Boolean
                         UpdateState.Checking -> "Suche nach Updates …"
                         UpdateState.UpToDate -> "Die App ist aktuell"
                         is UpdateState.Failed -> if (release != null) "Update fehlgeschlagen" else s.message
+                        is UpdateState.Ready -> "Neue Version ${release?.info?.versionName.orEmpty()} ist geladen"
                         else -> "Neue Version ${release?.info?.versionName.orEmpty()}"
                     },
                     style = MaterialTheme.typography.titleMedium,
@@ -105,6 +106,8 @@ fun UpdateCard(app: AppViewModel, modifier: Modifier = Modifier, always: Boolean
                     s is UpdateState.NeedsPermission -> "Bitte „Movie Stick“ das Installieren erlauben, dann geht es weiter."
                     s is UpdateState.Downloading -> "Wird geladen …"
                     s is UpdateState.Installing -> "Wird installiert. Die App schließt sich dabei, danach bitte neu öffnen."
+                    // Loaded while the app was busy (a film, stick work): installs on this tap.
+                    s is UpdateState.Ready && !transferring -> "Zum Installieren tippen. Die App schließt sich dabei, danach neu öffnen."
                     release != null && transferring -> "Nach der Übertragung auf den Stick"
                     release != null -> "${size(release.info.size)} · die App schließt sich dabei, danach neu öffnen"
                     else -> null
@@ -123,7 +126,16 @@ fun UpdateCard(app: AppViewModel, modifier: Modifier = Modifier, always: Boolean
                     // Installing restarts the app and would stop the transfer (spec 3.6).
                     enabled = !transferring || s is UpdateState.Installing,
                     modifier = Modifier.heightIn(min = 56.dp),
-                ) { Text(if (s is UpdateState.Installing) "Fortsetzen" else "Aktualisieren", fontSize = 18.sp) }
+                ) {
+                    Text(
+                        when (s) {
+                            is UpdateState.Installing -> "Fortsetzen"
+                            is UpdateState.Ready -> "Jetzt installieren"
+                            else -> "Aktualisieren"
+                        },
+                        fontSize = 18.sp,
+                    )
+                }
                 always && release == null && s != UpdateState.Checking && !dev.welles.moviestick.BuildConfig.DEBUG ->
                     TextButton(onClick = app::checkUpdate) { Text("Suchen") }
             }
