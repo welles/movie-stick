@@ -16,6 +16,12 @@ import java.security.MessageDigest
 /** The file arrived, but not as the server made it (size or checksum): it is deleted and loaded again. */
 class DownloadCorruptException(message: String) : Exception(message)
 
+/** The rest of the file does not fit on the stick; the part already there stays for later. */
+class StickFullException : Exception("Not enough space on the stick")
+
+/** The job was cancelled during the transfer; its part file is deleted. */
+class DownloadCancelledException : Exception("Cancelled")
+
 /** Loads one finished file onto the stick (spec 5): first as ".<name>.<device id>.part", resumed with Range after an
  *  interruption, checked against size and SHA-256, renamed, then the posters and the json files; item.json comes last,
  *  as only a title with its json counts as complete.
@@ -30,7 +36,15 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
 
     /** [onProgress] gets the bytes on the stick and the file's size. Returns once the title is on the stick and the
      *  server knows it. */
-    suspend fun download(job: JobInfo, root: StickNode, writer: StickWriter, onProgress: (Long, Long) -> Unit = { _, _ -> }) =
+    suspend fun download(
+        job: JobInfo,
+        root: StickNode,
+        writer: StickWriter,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+        /** Free bytes on the stick, null if unknown. */
+        freeBytes: () -> Long? = { null },
+        isCancelled: () -> Boolean = { false },
+    ) =
         withContext(Dispatchers.IO) {
             val variantId = job.variantId ?: throw ApiException("not_ready", "Die Datei ist noch nicht fertig.")
             val item = api.variantItem(variantId)
@@ -45,7 +59,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                 return@withContext
             }
 
-            val part = transfer(variantId, item, place, writer, onProgress)
+            val part = transfer(variantId, item, place, writer, onProgress, freeBytes, isCancelled)
             video?.let { writer.delete(it) }
             writer.rename(part, place.videoName)
             decorate(item, place, root, writer)
@@ -54,7 +68,15 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         }
 
     /** Downloads into the part file (resuming it) and checks it; the complete, checked part file. */
-    private suspend fun transfer(variantId: String, item: StickItem, place: Place, writer: StickWriter, onProgress: (Long, Long) -> Unit): StickNode {
+    private suspend fun transfer(
+        variantId: String,
+        item: StickItem,
+        place: Place,
+        writer: StickWriter,
+        onProgress: (Long, Long) -> Unit,
+        freeBytes: () -> Long?,
+        isCancelled: () -> Boolean,
+    ): StickNode {
         val partName = StickIndexer.partName(place.videoName, deviceId)
         var part = place.folder.child(partName)
         val digest = MessageDigest.getInstance("SHA-256")
@@ -79,11 +101,15 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                 digest.reset()
             }
         }
+        // Only the rest has to fit: what is in the part file already uses its space.
+        val free = freeBytes()
+        if (free != null && free < item.sizeBytes - offset + SPACE_MARGIN) throw StickFullException()
         if (part == null) part = writer.createFile(place.folder, partName)
         onProgress(offset, item.sizeBytes)
 
         if (offset < item.sizeBytes) {
             val target = part
+            var cancelled = false
             api.variantFile(variantId, offset) { partial, reader ->
                 if (offset > 0 && !partial) {
                     // The server sent the whole file: start over.
@@ -97,6 +123,10 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                     var written = offset
                     var reported = 0L
                     while (true) {
+                        if (isCancelled()) {
+                            cancelled = true
+                            break
+                        }
                         val n = reader.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n)
@@ -110,6 +140,10 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                     }
                     offset = written
                 }
+            }
+            if (cancelled) {
+                writer.delete(part!!)
+                throw DownloadCancelledException()
             }
         }
         onProgress(offset, item.sizeBytes)
@@ -205,5 +239,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
     private companion object {
         const val BUFFER = 256 * 1024
         const val PROGRESS_STEP = 4L * 1024 * 1024
+        /** Kept free beyond the file (file system, json and posters). */
+        const val SPACE_MARGIN = 64L * 1024 * 1024
     }
 }

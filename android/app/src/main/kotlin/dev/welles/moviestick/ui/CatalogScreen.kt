@@ -91,6 +91,7 @@ fun CatalogScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) { if (vm.list.value.items.isEmpty() && !vm.list.value.loading) vm.reload() }
     // Search as one types, after a short pause.
     LaunchedEffect(vm.search) {
+        if (vm.search.trim() == vm.searched) return@LaunchedEffect
         delay(400)
         if (vm.section != CatalogViewModel.Section.Jobs) vm.reload()
     }

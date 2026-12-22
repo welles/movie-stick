@@ -36,9 +36,10 @@ class DownloadPlanTest {
             IncompleteFile("unknown-age", "e.mkv", null, 0),
         )
         val waiting = listOf(job("1", "a", "transcoding"))
-        assertEquals(listOf("foreign-old", "video-old"), DownloadPlan.leftovers(files, me, waiting, now).map { it.uri })
+        // Videos without a readable json are never deleted automatically.
+        assertEquals(listOf("foreign-old"), DownloadPlan.leftovers(files, me, waiting, now).map { it.uri })
         val done = listOf(job("1", "a", "downloaded"))
-        assertEquals(listOf("own", "foreign-old", "video-old"), DownloadPlan.leftovers(files, me, done, now).map { it.uri })
+        assertEquals(listOf("own", "foreign-old"), DownloadPlan.leftovers(files, me, done, now).map { it.uri })
     }
 
     @Test

@@ -8,10 +8,15 @@ object StickNames {
     private val forbidden = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
     private val spaces = Regex("\\s+")
 
+    /** At most [MAX_BYTES] bytes in UTF-8, so ".<name>.mkv.<device id>.part" stays within the file systems' 255. */
     fun clean(name: String): String {
-        val cleaned = name.replace(forbidden, " ").replace(spaces, " ").trim().trimEnd('.', ' ').take(120).trim()
-        return cleaned.ifEmpty { "Titel" }
+        var cleaned = name.replace(forbidden, " ").replace(spaces, " ").trim().trimEnd('.', ' ')
+        while (cleaned.encodeToByteArray().size > MAX_BYTES) cleaned = cleaned.dropLast(1)
+        // Cut after a dot or space, it would end in one again, which FAT drops.
+        return cleaned.trimEnd('.', ' ').ifEmpty { "Titel" }
     }
+
+    private const val MAX_BYTES = 150
 
     /** "Das Boot (1981)" */
     fun movieFolder(item: ItemMetadata): String = clean(if (item.year != null) "${item.name} (${item.year})" else item.name)
