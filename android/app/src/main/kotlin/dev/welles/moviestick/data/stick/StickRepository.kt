@@ -23,6 +23,8 @@ import kotlinx.serialization.json.Json
 sealed interface StickState {
     /** No folder chosen yet (first start, or after "Stick wechseln"). */
     data object NotChosen : StickState
+    /** A stick is chosen, but not read yet (start): neither missing nor known. */
+    data object Reading : StickState
 
     /** A folder is chosen but not reachable: the stick is not plugged in. */
     data object Missing : StickState
@@ -53,7 +55,7 @@ class StickRepository(
     private val json = Json { ignoreUnknownKeys = true }
     private val scanning = Mutex()
 
-    private val _state = MutableStateFlow<StickState>(if (treeUri == null) StickState.NotChosen else StickState.Missing)
+    private val _state = MutableStateFlow<StickState>(if (treeUri == null) StickState.NotChosen else StickState.Reading)
     val state: StateFlow<StickState> = _state.asStateFlow()
 
     private val treeUri: Uri? get() = prefs.getString(KEY_TREE, null)?.let(Uri::parse)

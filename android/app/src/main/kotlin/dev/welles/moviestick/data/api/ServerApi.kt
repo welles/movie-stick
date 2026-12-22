@@ -66,7 +66,7 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
     }
 
     /** Ends a login at the given server with its token (after the app has already forgotten it); best effort, short. */
-    suspend fun logoutAt(baseUrl: String, token: String) {
+    override suspend fun logoutAt(baseUrl: String, token: String) {
         try {
             http.post(baseUrl.trimEnd('/') + "/api/auth/logout") {
                 header("X-App-Version", connection.appVersion)

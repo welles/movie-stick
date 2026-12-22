@@ -9,6 +9,9 @@ import dev.welles.moviestick.data.api.QuickConnectState
 import dev.welles.moviestick.data.api.UserInfo
 import dev.welles.moviestick.data.session.Account
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +24,8 @@ interface LoginBackend {
     suspend fun login(request: LoginRequest): LoginResponse
     suspend fun startQuickConnect(request: QuickConnectStartRequest): QuickConnectStartResponse
     suspend fun quickConnectState(id: String): QuickConnectState
+    /** Ends a login at [baseUrl] with its token, best effort. */
+    suspend fun logoutAt(baseUrl: String, token: String)
 }
 
 /** Where a login is made and kept (implemented by the session store). */
@@ -45,6 +50,8 @@ class LoginFlow(
     private val pollMillis: Long = 2_000,
     /** As long as the server keeps the code, not forever if it stays unreachable. */
     private val quickConnectMillis: Long = 10 * 60_000,
+    /** Where the login is stored: opening the Keystore is IPC and can be slow. */
+    private val storeContext: CoroutineContext = Dispatchers.IO,
 ) {
     sealed interface State {
         data object Idle : State
@@ -113,7 +120,8 @@ class LoginFlow(
     }
 
     /** Leaving the login on purpose: a running login ends without logging in, also one whose answer is still on
-     *  its way. */
+     *  its way. If the server completed it meanwhile, its registration stays there until the next login of this
+     *  installation replaces it (same device id); the token never reached the app, so it cannot log out. */
     fun cancel() {
         val wasRunning = running?.isActive == true
         running?.cancel()
@@ -128,17 +136,29 @@ class LoginFlow(
     }
 
     /** [server] is the address the login was made at: a token from there is never kept for another address. */
-    private fun done(token: String, user: UserInfo, server: String) {
-        if (store.baseUrl != server) return addressChanged()
+    private suspend fun done(token: String, user: UserInfo, server: String) {
+        if (store.baseUrl != server) {
+            addressChanged()
+            dropLogin(server, token)
+            return
+        }
         try {
-            store.saveLogin(token, Account(user.id, user.name))
+            withContext(storeContext) { store.saveLogin(token, Account(user.id, user.name)) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Keystore or keyset broken (GeneralSecurityException, IOException, ProviderException …).
             _state.value = State.Failed("Die Anmeldung lässt sich auf diesem Gerät nicht sicher speichern.")
+            dropLogin(server, token)
             return
         }
         onLoggedIn()
         _state.value = State.Idle
+    }
+
+    /** A login the app does not keep is ended at its server too, so no device stays registered there for nothing. */
+    private fun dropLogin(server: String, token: String) {
+        scope.launch { backend.logoutAt(server, token) }
     }
 
     private fun addressChanged() {
