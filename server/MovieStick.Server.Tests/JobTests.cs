@@ -222,6 +222,23 @@ public class JobTests
     }
 
     [Fact]
+    public async Task LostFileOfADownloadedJobIsMadeAgainWhenAskedFor()
+    {
+        using var app = await AppAsync();
+        var client = await app.LoggedInClientAsync();
+        await ChooseAsync(client, FakeJellyfin.MovieId);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        var job = (await JobsAsync(client)).Single()!;
+        await client.PostAsync($"/api/jobs/{job["id"]}/downloaded", null);
+        foreach (var file in Directory.GetFiles(Path.Combine(app.CachePath, "files"))) File.Delete(file);
+
+        var variantId = job["variantId"]!.GetValue<string>();
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync($"/api/variants/{variantId}/file")).StatusCode);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/variants/{variantId}/file")).StatusCode);
+    }
+
+    [Fact]
     public async Task UnexpectedErrorFailsTheFileInsteadOfLeavingItStuck()
     {
         var app = new TestApp { FfprobePath = "/nonexistent/ffprobe" };
