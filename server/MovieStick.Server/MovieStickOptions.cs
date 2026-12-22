@@ -11,6 +11,7 @@ public sealed class MovieStickOptions
     public JellyfinOptions Jellyfin { get; set; } = new();
     public CacheOptions Cache { get; set; } = new();
     public AuthOptions Auth { get; set; } = new();
+    public TranscodeOptions Transcode { get; set; } = new();
 
     public sealed class JellyfinOptions
     {
@@ -22,6 +23,17 @@ public sealed class MovieStickOptions
     {
         /// <summary>Transcoded files and images; can be thrown away (/cache in the image).</summary>
         public string Path { get; set; } = "/cache";
+    }
+
+    public sealed class TranscodeOptions
+    {
+        public string FfmpegPath { get; set; } = "ffmpeg";
+        public string FfprobePath { get; set; } = "ffprobe";
+
+        /// <summary>"qsv" (Intel Quick Sync, the server) or "none" (libx265 in software: development, CI).</summary>
+        public string HardwareAcceleration { get; set; } = "qsv";
+
+        public string QsvDevice { get; set; } = "/dev/dri/renderD128";
     }
 
     public sealed class AuthOptions
