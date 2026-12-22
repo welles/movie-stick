@@ -18,7 +18,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,8 +39,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Login with the Jellyfin account (spec 3.1): password, or a Quick Connect code to confirm in another Jellyfin app. */
 @Composable
-fun LoginScreen(modifier: Modifier = Modifier) {
+fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
     val login = containerViewModel { LoginViewModel(it) }
+    LaunchedEffect(Unit) { login.reset() }
+    if (onCancel != null) BackHandler(onBack = onCancel)
     val state by login.state.collectAsStateWithLifecycle()
     var username by rememberSaveable { mutableStateOf("") }
     // Not saveable: the saved state lives outside the app; losing the password on rotation is fine.
@@ -92,6 +96,7 @@ fun LoginScreen(modifier: Modifier = Modifier) {
                     OutlinedButton(onClick = login::startQuickConnect, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text("Mit Quick Connect anmelden")
                     }
+                    if (onCancel != null) TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Abbrechen") }
                     when (current) {
                         is LoginViewModel.State.Failed -> Text(current.message, color = MaterialTheme.colorScheme.error)
                         LoginViewModel.State.QuickConnectExpired -> Text("Der Code ist abgelaufen.", color = MaterialTheme.colorScheme.error)

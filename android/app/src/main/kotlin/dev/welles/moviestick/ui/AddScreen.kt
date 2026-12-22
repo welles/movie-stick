@@ -17,6 +17,7 @@ fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean, modifier: Modi
         !loggedIn -> LoginScreen(modifier)
         stick == StickState.NotChosen -> ChooseStick(app, modifier)
         stick == StickState.Missing -> Message(modifier, "Stick einstecken")
+        stick == StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
         else -> Message(modifier, "Die Auswahl kommt mit dem nächsten Update.")
     }
 }

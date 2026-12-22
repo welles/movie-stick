@@ -42,7 +42,7 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
     }
 
     if (showLogin && account == null) {
-        LoginScreen(modifier)
+        LoginScreen(modifier, onCancel = { showLogin = false })
         return
     }
     showLogin = false
@@ -65,6 +65,7 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
                 when (val s = stick) {
                     StickState.NotChosen -> "Kein Stick ausgewählt"
                     StickState.Missing -> "Stick nicht eingesteckt"
+                    StickState.NotWritable -> "Stick schreibgeschützt oder voll"
                     is StickState.Ready -> "${s.content.titles.size} Titel" +
                         (s.freeBytes?.let { " · ${gigabytes(it)} GB frei" } ?: "")
                 },
@@ -88,6 +89,9 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
                 )
                 OutlinedButton(onClick = { app.setServerUrl(editedUrl) }, enabled = editedUrl.isNotBlank() && editedUrl != serverUrl) {
                     Text("Übernehmen")
+                }
+                if (account != null) {
+                    Text("Eine andere Adresse meldet ab.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
