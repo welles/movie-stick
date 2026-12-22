@@ -98,7 +98,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             val parent = root.child(StickIndexer.SERIES) ?: return
             val series = parent.child(folderName(parent, StickNames.seriesFolder(meta), meta.seriesId, ::seriesIdOf)) ?: return
             val season = series.child(StickNames.seasonFolder(meta)) ?: return
-            season to "${StickNames.episodeBase(meta)}.mkv"
+            season to "${episodeBase(season, meta)}.mkv"
         } else {
             val parent = root.child(StickIndexer.MOVIES) ?: return
             val folder = parent.child(folderName(parent, StickNames.movieFolder(meta), meta.jellyfinId, ::movieIdOf)) ?: return
@@ -217,7 +217,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             val seriesParent = writer.createDirectory(root, StickIndexer.SERIES)
             val series = ownFolder(seriesParent, StickNames.seriesFolder(meta), meta.seriesId, writer, ::seriesIdOf)
             val season = writer.createDirectory(series, StickNames.seasonFolder(meta))
-            val base = StickNames.episodeBase(meta)
+            val base = episodeBase(season, meta)
             return Place(season, "$base.mkv", "$base.json", series)
         }
         val moviesParent = writer.createDirectory(root, StickIndexer.MOVIES)
@@ -236,7 +236,17 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         return if (existing == null || owner == null || owner == id) name else StickNames.withId(name, id)
     }
 
-    private fun movieIdOf(folder: StickNode): String? = folder.child("item.json")?.let { readItem(it)?.item?.jellyfinId }
+    /** "S01E02 - Name", unless another episode has that name in the season (specials without numbers, or a json
+     *  that cannot be read): then with the id, so neither replaces the other's video. */
+    private fun episodeBase(season: StickNode, meta: dev.welles.moviestick.data.stick.ItemMetadata): String {
+        val base = StickNames.episodeBase(meta)
+        val json = season.child("$base.json") ?: return base
+        return if (readItem(json)?.item?.jellyfinId == meta.jellyfinId) base else StickNames.withId(base, meta.jellyfinId)
+    }
+
+    /** A folder whose item.json cannot be read counts as another title's: its video is not replaced. */
+    private fun movieIdOf(folder: StickNode): String? =
+        folder.child("item.json")?.let { readItem(it)?.item?.jellyfinId ?: UNKNOWN_OWNER }
 
     private fun seriesIdOf(folder: StickNode): String? = folder.child("series.json")?.let { readSeries(it)?.jellyfinId }
         // A folder without series.json: by its episodes.
@@ -294,6 +304,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
     private fun readSeries(node: StickNode): SeriesInfo? = runCatching { json.decodeFromString<SeriesInfo>(node.readText()) }.getOrNull()
 
     private companion object {
+        const val UNKNOWN_OWNER = "?"
         const val BUFFER = 256 * 1024
         const val PROGRESS_STEP = 4L * 1024 * 1024
         /** Kept free beyond the file (file system, json and posters). */

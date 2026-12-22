@@ -10,7 +10,8 @@ object StickNames {
 
     /** At most [MAX_BYTES] bytes in UTF-8, so ".<name>.mkv.<device id>.part" stays within the file systems' 255. */
     fun clean(name: String): String {
-        val cleaned = name.replace(forbidden, " ").replace(spaces, " ").trim().trimEnd('.', ' ')
+        // No dot at the start either: such names are hidden, and the stick's index takes them for part files.
+        val cleaned = name.replace(forbidden, " ").replace(spaces, " ").trim('.', ' ')
         return cut(cleaned, MAX_BYTES).ifEmpty { "Titel" }
     }
 

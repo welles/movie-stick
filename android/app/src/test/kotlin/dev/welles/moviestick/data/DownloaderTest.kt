@@ -259,6 +259,9 @@ class DownloaderTest {
         assertEquals("AC DC Live at River Plate", StickNames.clean("AC/DC: Live at \"River Plate\"?"))
         assertEquals("Titel", StickNames.clean(" ... "))
         assertEquals("Wer ist das", StickNames.clean("Wer ist das..."))
+        // No dot at the start: hidden, and taken for a part file.
+        assertEquals("45", StickNames.clean(".45"))
+        assertEquals("And Justice for All", StickNames.clean("...And Justice for All"))
         // Cut right after a dot: no dot at the end.
         val long = "a".repeat(149) + ". und mehr"
         assertEquals("a".repeat(149), StickNames.clean(long))
@@ -277,5 +280,27 @@ class DownloaderTest {
         Downloader(api, device).download(job("j2"), root, MemoryWriter(root = root))
         assertEquals(listOf(0L), api.offsets)
         assertTrue(root.at("Filme/Das Boot (1981)/item.json")!!.readText().contains(sha))
+    }
+
+    @Test
+    fun anotherEpisodeWithTheSameNameKeepsItsVideo() = runTest {
+        val root = stick()
+        Downloader(FakeApi(episode()), device).download(job(), root, MemoryWriter(root = root))
+        val other = episode().let { it.copy(item = it.item.copy(jellyfinId = "e2xxxxxxxx")) }
+        Downloader(FakeApi(other), device).download(job("j2"), root, MemoryWriter(root = root))
+        val season = root.at("Serien/Babylon Berlin/Staffel 01")!!
+        assertNotNull(season.at("S01E01 - Folge 1.mkv"))
+        assertNotNull(season.at("S01E01 - Folge 1 [e2xxxxxx].mkv"))
+    }
+
+    @Test
+    fun aFolderWithAnUnreadableJsonKeepsItsVideo() = runTest {
+        val root = stick()
+        val folder = root.dir("Filme").dir("Das Boot (1981)")
+        folder.file("item.json", "kaputt")
+        folder.file("Das Boot (1981).mkv", "fremd")
+        Downloader(FakeApi(movie()), device).download(job(), root, MemoryWriter(root = root))
+        assertEquals("fremd", folder.at("Das Boot (1981).mkv")!!.readText())
+        assertNotNull(root.at("Filme/Das Boot (1981) [m1]/Das Boot (1981) [m1].mkv"))
     }
 }

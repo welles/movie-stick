@@ -15,6 +15,11 @@ class DownloadScheduler(context: Context) : DownloadTrigger {
 
     /** A run now, after the one running (new jobs, back at home, stick plugged in). */
     override fun now() {
+        // A waiting worker runs again within 30 s: no queue of runs behind it.
+        if (DownloadWorker.waiting.get()) {
+            DownloadWorker.kicked.set(true)
+            return
+        }
         work.enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request(Duration.ZERO))
     }
 

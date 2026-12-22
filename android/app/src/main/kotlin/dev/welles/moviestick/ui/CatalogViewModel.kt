@@ -113,8 +113,14 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     fun setOnline(value: Boolean) {
         online = value
         if (!value) return
+        // Titles opened while it was not known.
+        stack.filter { it.details == null }.forEach { loadDetail(it.item) }
         if (section == Section.Jobs) refreshJobs()
         else if ((_list.value.items.isEmpty() && !_list.value.loading) || search.trim() != searched) reload()
+    }
+
+    private fun notYet() {
+        _message.value = "Einen Moment, die Verbindung wird noch geprüft"
     }
 
     fun reload() {
@@ -203,7 +209,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
 
     /** "Auf den Stick": warns first if the stick is too small for this and the open jobs (spec 3.2). */
     fun choose(itemId: String, estimate: Estimate?, force: Boolean = false) {
-        if (!online) return
+        if (!online) return notYet()
         _spaceWarning.value = null
         val free = (container.stick.state.value as? StickState.Ready)?.freeBytes
         val needed = (estimate?.estimatedBytes ?: 0) + _jobs.value.filter { it.isOpen }.sumOf { it.bytes }
@@ -258,7 +264,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun cancel(job: JobInfo) {
-        if (!online) return
+        if (!online) return notYet()
         viewModelScope.launch {
             try {
                 container.downloads.cancel(job) { container.api.cancelJob(job.id) }
@@ -272,7 +278,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     /** A failed transfer is tried again here; a file the server could not make is made again there. */
     fun retry(job: JobInfo) {
         if (job.id in downloads.value.failed) return container.downloads.retry(job.id)
-        if (!online) return
+        if (!online) return notYet()
         viewModelScope.launch {
             try {
                 container.api.retryJob(job.id)
