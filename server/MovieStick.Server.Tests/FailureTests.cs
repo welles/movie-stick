@@ -104,6 +104,29 @@ public class FailureTests
     }
 
     [Fact]
+    public async Task HtmlInsteadOfAnImageIsNotStored()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        app.Jellyfin.HtmlInsteadOfJson = true;
+        app.Jellyfin.HtmlOnlyForImages = true;
+
+        var response = await client.GetAsync($"/api/library/items/{FakeJellyfin.MovieId}/image?tag=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.False(Directory.Exists(Path.Combine(app.CachePath, "images")) && Directory.EnumerateFiles(Path.Combine(app.CachePath, "images")).Any());
+    }
+
+    [Fact]
+    public async Task DeviceNameOfControlCharactersIsRejected()
+    {
+        using var app = new TestApp();
+        var response = await app.CreateClient().PostAsJsonAsync("/api/auth/login",
+            new { deviceId = "device-1", deviceName = "\u0007 ", username = "mama", password = "geheim" });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.DoesNotContain(app.Jellyfin.Requests, r => r.PathAndQuery == "/Users/AuthenticateByName");
+    }
+
+    [Fact]
     public async Task HugeWidthIsCappedNotWrapped()
     {
         using var app = new TestApp();

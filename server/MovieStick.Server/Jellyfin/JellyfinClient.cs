@@ -119,6 +119,9 @@ public sealed class JellyfinClient(HttpClient http)
         using var response = await SendAsync(request, ct, unauthorizedIsError: true);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         EnsureSuccess(response);
+        // Stored as an immutable JPEG: anything else (e.g. a proxy's HTML page) must not end up there.
+        if (response.Content.Headers.ContentType?.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true)
+            throw new JellyfinUnavailableException($"Jellyfin answered an image request with {response.Content.Headers.ContentType?.MediaType ?? "no content type"}.");
         return await ReadBodyAsync(() => response.Content.ReadAsByteArrayAsync(ct), ct);
     }
 
