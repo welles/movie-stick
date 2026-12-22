@@ -69,8 +69,9 @@ class Playback(context: Context, private val container: AppContainer, private va
     private val accountId = container.session.account.value?.userId ?: ""
     private var choiceApplied = false
     private var lastSave = 0L
-    /** When someone last jumped (slider, ±10 s): the end of a title only counts as watched once it played on there. */
-    private var seekedAt = 0L
+    /** Where a jump into the last tenth landed (null: none): the end of a title only counts as watched once it
+     *  played on a minute from there, or reached the end. */
+    private var jumpedTo: Long? = null
     private var countdownJob: Job? = null
 
     init {
@@ -124,7 +125,7 @@ class Playback(context: Context, private val container: AppContainer, private va
     private fun load(title: StickTitle, startSeconds: Long) {
         cancelCountdown()
         this.title = title
-        seekedAt = 0
+        jumpedTo = null
         choiceApplied = false
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverrides()
@@ -150,10 +151,15 @@ class Playback(context: Context, private val container: AppContainer, private va
         updateTimes()
     }
 
-    /** Arms the settle rule only for a jump from before the last tenth into it; any other jump ends it. */
+    /** A jump into the last tenth arms the rule; a jump back before it ends it. */
     private fun noteSeek(targetMillis: Long) {
         val limit = (player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return) * ProgressRules.WATCHED_FRACTION
-        seekedAt = if (player.currentPosition < limit && targetMillis >= limit) System.currentTimeMillis() else 0
+        jumpedTo = when {
+            targetMillis < limit -> null
+            // Into the last tenth, or on within it after such a jump: counted from the new place.
+            player.currentPosition < limit || jumpedTo != null -> targetMillis
+            else -> null
+        }
     }
 
     fun seekTo(millis: Long) {
@@ -249,7 +255,8 @@ class Playback(context: Context, private val container: AppContainer, private va
             ?: current.item.item.runtimeSeconds.toLong()
         // Jumped into the last tenth (by mistake, to look at the credits): kept as it was until it really played
         // on there for a while or reached the end.
-        if (!ended && now - seekedAt < SETTLE_MILLIS && positionMillis / 1000 >= durationSeconds * ProgressRules.WATCHED_FRACTION) return
+        val jump = jumpedTo
+        if (!ended && jump != null && positionMillis - jump < SETTLE_MILLIS && positionMillis / 1000 >= durationSeconds * ProgressRules.WATCHED_FRACTION) return
         container.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             container.progress.watched(accountId, current.id, positionMillis.coerceAtLeast(0) / 1000, durationSeconds)
         }

@@ -162,9 +162,10 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                 val episodes = content.episodes(openSeries!!)
                 val seasons = episodes.map { it.item.item.seasonNumber ?: 0 }.distinct()
                 // Series → seasons → episodes (spec 3.3); the season of the last watched episode first.
-                val latest = episodes.filter { progress[it.id] != null }.maxByOrNull { progress[it.id]!!.updatedAt }
+                val latest = episodes.filter { progress[it.id].let { p -> ProgressRules.inProgress(p) || p?.played == true } }
+                    .maxByOrNull { progress[it.id]!!.updatedAt }
                 var season by rememberSaveable(openSeries) {
-                    mutableStateOf(latest?.item?.item?.seasonNumber ?: seasons.firstOrNull() ?: 0)
+                    mutableStateOf(latest?.let { it.item.item.seasonNumber ?: 0 } ?: seasons.firstOrNull() ?: 0)
                 }
                 if (seasons.size > 1) {
                     PrimaryScrollableTabRow(selectedTabIndex = seasons.indexOf(season).coerceAtLeast(0), edgePadding = 16.dp) {
