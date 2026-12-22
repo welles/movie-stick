@@ -94,6 +94,15 @@ data class StickContent(
     fun episodes(seriesId: String): List<StickTitle> = titles.filter { it.item.item.seriesId == seriesId }
         .sortedWith(compareBy({ it.item.item.seasonNumber ?: 0 }, { it.item.item.episodeNumber ?: 0 }))
     val totalBytes: Long get() = titles.sumOf { it.sizeBytes }
+
+    /** A season as a whole (spec 3.4). */
+    fun season(seriesId: String, number: Int): List<StickTitle> = episodes(seriesId).filter { (it.item.item.seasonNumber ?: 0) == number }
+
+    /** A collection's movies on the stick (spec 3.4: deleting a collection deletes them). */
+    fun collectionMovies(collectionId: String): List<StickTitle> {
+        val ids = collections.firstOrNull { it.info.jellyfinId == collectionId }?.info?.movieIds?.toSet().orEmpty()
+        return movies.filter { it.id in ids }
+    }
 }
 
 @Serializable

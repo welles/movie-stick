@@ -13,6 +13,7 @@ import dev.welles.moviestick.data.stick.StickState
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import dev.welles.moviestick.data.db.ProgressEntity
 import kotlinx.coroutines.launch
@@ -52,6 +53,41 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         container.scope.launch {
             container.progress.mark(accountId, itemId, watched)
             container.syncProgress()
+        }
+    }
+
+    /** The self-update (spec 3.6). */
+    val update: StateFlow<dev.welles.moviestick.data.update.UpdateState> = container.updater.state
+    /** A transfer to the stick runs: an update waits for it. */
+    val transferring: StateFlow<Boolean> = container.downloads.status
+        .map { it.transfer != null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    fun installUpdate() = container.updater.install()
+    fun checkUpdate() = container.updater.check()
+
+    private val _messages = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** Short notes for a snackbar ("2 Titel gelöscht"). */
+    val messages: kotlinx.coroutines.flow.SharedFlow<String> = _messages
+
+    private val _deleting = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val deleting: StateFlow<Boolean> = _deleting
+
+    /** "Vom Stick löschen" (spec 3.4); also away from home. Not two at once: the second waits on the stick anyway. */
+    fun delete(ids: Set<String>) {
+        if (ids.isEmpty() || !_deleting.compareAndSet(false, true)) return
+        container.scope.launch {
+            try {
+                val deleted = container.deleteFromStick(ids)
+                _messages.tryEmit(
+                    when {
+                        deleted == ids.size -> if (deleted == 1) "Vom Stick gelöscht" else "$deleted Titel vom Stick gelöscht"
+                        deleted == 0 -> "Löschen hat nicht geklappt. Ist der Stick eingesteckt?"
+                        else -> "$deleted von ${ids.size} Titeln gelöscht"
+                    },
+                )
+            } finally {
+                _deleting.value = false
+            }
         }
     }
 

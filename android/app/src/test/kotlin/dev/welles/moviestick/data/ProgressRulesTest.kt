@@ -196,4 +196,16 @@ class ProgressRulesTest {
         assertNull(ProgressRules.nextEpisode(content, content.titles[0]))
         assertNull(ProgressRules.nextEpisode(content, movie("m")))
     }
+
+    @Test
+    fun watchedOnStickLeavesTitlesBeingWatchedAgain() {
+        val content = StickContent("stick", titles = listOf(movie("m1"), movie("m2"), movie("m3"), episode("e1", 1, 1)))
+        val progress = mapOf(
+            progress("m1", 0, true, 10),
+            progress("m2", 300, true, 10),
+            progress("m3", 300, false, 10),
+            progress("e1", 0, true, 10),
+        )
+        assertEquals(listOf("e1", "m1"), ProgressRules.watchedOnStick(content, progress).map { it.id })
+    }
 }

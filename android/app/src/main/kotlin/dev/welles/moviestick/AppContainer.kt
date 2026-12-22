@@ -38,6 +38,18 @@ class AppContainer(context: Context) {
     val downloads = DownloadRunner(api, session, stick, scheduler)
     val progress = dev.welles.moviestick.data.progress.ProgressRepository(database.progress(), api)
     val trackChoices = dev.welles.moviestick.data.progress.TrackChoices(context)
+    /** Whether a player is on screen: a loaded update then waits instead of ending the film. */
+    @Volatile
+    var playerVisible = false
+    val updater = dev.welles.moviestick.data.update.AppUpdater(
+        context,
+        baseUrl = { session.baseUrl },
+        versionCode = BuildConfig.VERSION_CODE,
+        // Only release builds update themselves (spec 3.6).
+        enabled = !BuildConfig.DEBUG,
+        transferring = { downloads.status.value.transfer != null },
+        playing = { playerVisible },
+    )
     /** Progress sync requests: one runs at a time, and requests meanwhile make one more run afterwards. */
     private val progressRequests = kotlinx.coroutines.channels.Channel<Boolean>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
@@ -57,6 +69,13 @@ class AppContainer(context: Context) {
                     launch { runCatching { if (api.isReachable()) settings.saveMeta(api.meta()) } }
                     if (stickId != null) scheduler.now()
                 }
+        }
+    }
+
+    init {
+        // Coming home (or starting there): look for an app update (spec 3.6); the app's start covers the foreground.
+        scope.launch {
+            home.place.collect { if (it == Place.Home) updater.checkIfDue() }
         }
     }
 
@@ -108,6 +127,14 @@ class AppContainer(context: Context) {
                 }
             }
         }
+    }
+
+    /** Deletes titles from the stick (spec 3.4); at home the server hears of it right away (a download run reports
+     *  titles missing from the stick), away with the next run at home. Returns how many were deleted. */
+    suspend fun deleteFromStick(ids: Set<String>): Int {
+        val deleted = stick.deleteTitles(ids)
+        if (deleted > 0 && home.place.value == Place.Home) scheduler.now()
+        return deleted
     }
 
     /** Syncs the progress if the app is at home (after playback, on coming home, new titles on the stick). */

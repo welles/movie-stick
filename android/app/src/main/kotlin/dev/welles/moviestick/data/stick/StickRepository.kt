@@ -188,6 +188,30 @@ class StickRepository(
         return StickSetup.prepare(top, writer).root to writer
     }
 
+    /** Deletes these titles from the stick (spec 3.4) and reads it again; under the scan lock, so no scan indexes a
+     *  half-deleted title. Returns how many were deleted (0 without a readable, writable stick). */
+    suspend fun deleteTitles(ids: Set<String>): Int = scanning.withLock {
+        withContext(Dispatchers.IO) {
+            val ready = _state.value as? StickState.Ready ?: return@withContext 0
+            val titles = ready.content.titles.filter { it.id in ids }
+            val opened = try {
+                openForWriting()
+            } catch (e: Exception) {
+                null
+            } ?: return@withContext 0
+            val (root, writer) = opened
+            lastRead = 0
+            val deleted = try {
+                StickEraser.delete(root, writer, titles, ready.content.titles.map { it.id }.toSet() - ids)
+            } catch (e: Exception) {
+                android.util.Log.w("StickRepository", "Deleting failed", e)
+                emptySet()
+            }
+            scanSafely()
+            deleted.size
+        }
+    }
+
     /** Free bytes on the stick, null if unknown. */
     override fun freeBytes(): Long? = treeUri?.let { space(it).first }
 
