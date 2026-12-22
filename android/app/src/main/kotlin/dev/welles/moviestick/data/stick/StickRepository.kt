@@ -130,7 +130,8 @@ class StickRepository(
     private suspend fun scanSafely(): Boolean {
         try {
             scanUnsafe()
-            lastRead = System.currentTimeMillis()
+            // Only content actually read counts (not "Missing", nor the cached content shown while reading).
+            lastRead = if ((_state.value as? StickState.Ready)?.refreshing == false) System.currentTimeMillis() else 0
             return true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

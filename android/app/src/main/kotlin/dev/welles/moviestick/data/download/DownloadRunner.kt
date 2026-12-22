@@ -152,7 +152,9 @@ class DownloadRunner(
         val needScan = transferable || stick.state.value !is StickState.Ready || clock() - stick.lastRead >= SCAN_INTERVAL
         // Content read recently (by this run, or by the app, e.g. a new stick) and not since failed: good for the
         // report and the leftovers. A failed read shows the last known content.
-        val fresh = if (needScan) stick.scan() else stick.lastRead > 0 && clock() - stick.lastRead < SCAN_INTERVAL
+        val scanned = if (needScan) stick.scan() else stick.lastRead > 0 && clock() - stick.lastRead < SCAN_INTERVAL
+        // Never the cached content shown while the app still reads the stick (just plugged in).
+        val fresh = scanned && (stick.state.value as? StickState.Ready)?.refreshing == false
         val ready = when (val state = stick.state.value) {
             is StickState.Ready -> state
             StickState.NotWritable -> return done(NOT_WRITABLE)

@@ -448,4 +448,14 @@ class DownloadRunnerTest {
         runner.run(keepWaiting = { true })
         assertEquals(first, stick.scans)
     }
+
+    @Test
+    fun cachedContentShownWhileReadingIsNotReported() = runTest {
+        api.add("a", "Alpha")
+        runner.run()
+        // Plugged in again: the app shows the cached (here: empty) content while it reads the stick.
+        stick.state.value = StickState.Ready(dev.welles.moviestick.data.stick.StickContent("stick"), null, null, refreshing = true)
+        runner.run()
+        assertTrue(api.removed.isEmpty())
+    }
 }
