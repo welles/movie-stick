@@ -104,9 +104,9 @@ fun UpdateCard(app: AppViewModel, modifier: Modifier = Modifier, always: Boolean
                     s is UpdateState.Failed && release != null -> s.message
                     s is UpdateState.NeedsPermission -> "Bitte „Movie Stick“ das Installieren erlauben, dann geht es weiter."
                     s is UpdateState.Downloading -> "Wird geladen …"
-                    s is UpdateState.Installing -> "Wird installiert, die App startet neu."
+                    s is UpdateState.Installing -> "Wird installiert. Die App schließt sich dabei, danach bitte neu öffnen."
                     release != null && transferring -> "Nach der Übertragung auf den Stick"
-                    release != null -> "${size(release.info.size)} · die App startet danach neu"
+                    release != null -> "${size(release.info.size)} · die App schließt sich dabei, danach neu öffnen"
                     else -> null
                 }
                 detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

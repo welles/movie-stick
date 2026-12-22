@@ -218,8 +218,10 @@ class StickRepository(
                 runCatching { dao.put(StickIndexEntity(left.stickId, json.encodeToString(StickContent.serializer(), left), System.currentTimeMillis())) }
                 _state.value = ready.copy(content = left, refreshing = true)
             }
-            scanSafely()
-            ids.size - (titles.size - deleted.size)
+            val read = scanSafely()
+            val now = (_state.value as? StickState.Ready)?.takeIf { read && !it.refreshing }?.content?.titles?.map { it.id }?.toSet()
+            // Read again: what is off the stick now (also titles whose files were already gone). Else what this did.
+            if (now != null) ids.count { it !in now } else ids.size - (titles.size - deleted.size)
         }
     }
 
