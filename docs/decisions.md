@@ -80,3 +80,15 @@ Getestet auf dem Server (i7-14700, UHD 770) mit dem `jellyfin-ffmpeg` des Jellyf
 - **Profilversion bleibt 1** trotz geänderter Spurauswahl: Der Server war noch nicht im Einsatz, im Cache liegt nichts nach alter Regel. Ab dem ersten Deploy erhöht jede Änderung an Stufen oder Spurauswahl die Version.
 - **Doppelte Tonfassungen** nur bei bekannter Sprache: Spuren ohne Sprachangabe können verschiedene Sprachen sein und bleiben alle („Original“, „Original 2“).
 - **Nicht gegen das echte Jellyfin geschrieben** (würde den Wiedergabestand eines echten Kontos ändern); geprüft gegen die OpenAPI von 12.4 und das nachgebaute Jellyfin. Der erste echte Abgleich kommt beim Test mit dem Tablet.
+
+## Android-App: Gerüst (Schritt 5)
+
+- **Kein DI-Framework**: ein `AppContainer` mit den wenigen langlebigen Objekten (Sitzung, API, Erkennung „zu Hause“, Datenbank, Stick), ViewModels bekommen ihn per Fabrik.
+- **Klartext-HTTP allgemein erlaubt** (`network_security_config`): Android kann Klartext nur pro Hostname freigeben, nicht für Adressbereiche; der Server ist eine private IP. Die App spricht nur mit diesem Server.
+- **Geräte-Token** mit Tink (AES-GCM, Schlüssel im Android Keystore) in SharedPreferences; die Geräte-ID (UUID) bleibt für die Lebensdauer der Installation, auch über Abmelden und neues Konto, weil der Server den Fortschrittsabgleich daran festmacht.
+- **„Zu Hause“** prüft die App nur im Vordergrund (`ProcessLifecycleOwner`): beim Start, bei jedem Netzwechsel und jede Minute (`/healthz`, 3 s).
+- **Stick über das Storage Access Framework** direkt mit `DocumentsContract` (eine Abfrage pro Ordner mit Name, Typ, Größe, Datum) statt `DocumentFile` (fragt pro Datei). Freier Platz aus der Wurzel des Speichers (`COLUMN_AVAILABLE_BYTES`). Ein- und Ausstecken über `StorageVolumeCallback`.
+- **Index in Room** als ein JSON-Eintrag pro Stick: beim Start sofort sichtbar, danach neu eingelesen. Kaputte `item.json` überspringt das Einlesen, statt den Rest zu verstecken; Videos ohne json und `.part`-Dateien gelten als unvollständig (mit Geräte-ID des Besitzers, Spec 5).
+- **Ohne Anmeldung** zeigt und spielt die App, was auf dem Stick liegt; „Hinzufügen“ fragt nach der Anmeldung. Die Auswahl selbst sowie Qualität und Sprachen folgen in Schritt 6.
+- **Navigation** mit `NavigationSuiteScaffold`: unten eine Leiste auf dem Handy, seitlich eine Schiene auf dem Tablet; Poster-Raster mit so vielen Spalten wie passen.
+- **Coil 3.6.3** statt 3.7: 3.7 verlangt `compileSdk` 37.1 wie die neueste Compose BOM.
