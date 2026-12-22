@@ -30,30 +30,24 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun setServerUrl(url: String): Boolean {
         val parsed = runCatching { java.net.URI(url.trim()) }.getOrNull()
         if (parsed == null || parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
-        viewModelScope.launch {
-            val session = container.session
-            if (url.trim().trimEnd('/') != session.baseUrl && session.token != null) {
-                try {
-                    container.api.logout()
-                } catch (_: ApiException) {
-                }
-                session.clearLogin()
-            }
-            session.setServerUrl(url)
-            container.home.check()
-        }
+        val session = container.session
+        if (url.trim().trimEnd('/') != session.baseUrl) endLogin()
+        session.setServerUrl(url)
+        container.home.check()
         return true
     }
 
-    /** Logs out on the server (also ends the Jellyfin session) and here; here even if the server cannot be reached. */
-    fun logout() {
-        viewModelScope.launch {
-            try {
-                container.api.logout()
-            } catch (_: ApiException) {
-            }
-            container.session.clearLogin()
-        }
+    /** Logs out here at once, and on the server (also ends the Jellyfin session) in the background. */
+    fun logout() = endLogin()
+
+    /** Forgets the login immediately (the screen changes at once), then tells the server it was on, best effort:
+     *  away from home or with a wrong address it would only wait. */
+    private fun endLogin() {
+        val session = container.session
+        val token = session.token ?: return session.clearLogin()
+        val server = session.baseUrl
+        session.clearLogin()
+        container.scope.launch { container.api.logoutAt(server, token) }
     }
 
     /** The server no longer knows the device (removed in Jellyfin): log in again. Only the login that was checked is

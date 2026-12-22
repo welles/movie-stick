@@ -87,9 +87,14 @@ class SessionStore(context: Context) : ServerConnection {
         val id = prefs.getString(KEY_USER_ID, null) ?: return null
         val name = prefs.getString(KEY_USER_NAME, null) ?: return null
         val stored = prefs.getString(KEY_TOKEN, null) ?: return null
-        if (decrypt(stored) == null) {
-            prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).apply()
-            return null
+        when (decryptResult(stored)) {
+            is Decrypted.Ok -> Unit
+            Decrypted.Invalid -> {
+                prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).apply()
+                return null
+            }
+            // Not logged in for this run, but nothing erased.
+            Decrypted.Unavailable -> return null
         }
         return Account(id, name)
     }
@@ -97,9 +102,30 @@ class SessionStore(context: Context) : ServerConnection {
     private fun encrypt(value: String): String =
         Base64.encodeToString(aead.encrypt(value.toByteArray(), deviceId.toByteArray()), Base64.NO_WRAP)
 
-    private fun decrypt(value: String): String? = runCatching {
-        String(aead.decrypt(Base64.decode(value, Base64.NO_WRAP), deviceId.toByteArray()))
-    }.getOrNull()
+    private sealed interface Decrypted {
+        data class Ok(val value: String) : Decrypted
+        /** The key no longer fits the token (lost or invalidated key): the login is gone for good. */
+        data object Invalid : Decrypted
+        /** The Keystore or keyset could not be opened this time; maybe it works on the next start. */
+        data object Unavailable : Decrypted
+    }
+
+    private fun decryptResult(value: String): Decrypted {
+        val primitive = try {
+            aead
+        } catch (e: Exception) {
+            return Decrypted.Unavailable
+        }
+        return try {
+            Decrypted.Ok(String(primitive.decrypt(Base64.decode(value, Base64.NO_WRAP), deviceId.toByteArray())))
+        } catch (e: java.security.GeneralSecurityException) {
+            Decrypted.Invalid
+        } catch (e: Exception) {
+            Decrypted.Unavailable
+        }
+    }
+
+    private fun decrypt(value: String): String? = (decryptResult(value) as? Decrypted.Ok)?.value
 
     private companion object {
         const val KEY_DEVICE_ID = "device_id"

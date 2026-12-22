@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,9 +42,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
     val login = containerViewModel { LoginViewModel(it) }
     LaunchedEffect(Unit) { login.reset() }
-    // Leaving the screen (back, other tab) ends a Quick Connect wait: a code confirmed later must not log in.
-    DisposableEffect(Unit) { onDispose { login.cancelQuickConnect() } }
-    if (onCancel != null) BackHandler(onBack = onCancel)
+    // Leaving on purpose (back, Abbrechen, another tab) ends a Quick Connect wait, so a code confirmed later does
+    // not log in; rotating the device or a short "away" does not (the ViewModel keeps waiting).
+    val cancel = onCancel?.let { { login.cancelQuickConnect(); it() } }
+    if (cancel != null) BackHandler(onBack = cancel)
     val state by login.state.collectAsStateWithLifecycle()
     var username by rememberSaveable { mutableStateOf("") }
     // Not saveable: the saved state lives outside the app; losing the password on rotation is fine.
@@ -99,7 +99,7 @@ fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
                     OutlinedButton(onClick = login::startQuickConnect, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text("Mit Quick Connect anmelden")
                     }
-                    if (onCancel != null) TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Abbrechen") }
+                    if (cancel != null) TextButton(onClick = cancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Abbrechen") }
                     when (current) {
                         is LoginViewModel.State.Failed -> Text(current.message, color = MaterialTheme.colorScheme.error)
                         LoginViewModel.State.QuickConnectExpired -> Text("Der Code ist abgelaufen.", color = MaterialTheme.colorScheme.error)
