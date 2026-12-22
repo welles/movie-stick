@@ -34,6 +34,10 @@ class ProgressRepositoryTest {
         override suspend fun put(entity: ProgressEntity) {
             rows.value = rows.value + ((entity.accountId to entity.itemId) to entity)
         }
+
+        override suspend fun delete(accountId: String, itemId: String) {
+            rows.value = rows.value - (accountId to itemId)
+        }
     }
 
     private inner class FakeApi : ProgressApi {
@@ -153,6 +157,27 @@ class ProgressRepositoryTest {
         // The answer came for the old login: not stored, and nothing more asked.
         assertTrue(store.get("u", a)!!.dirty)
         assertTrue(api.asked.isEmpty())
+    }
+
+    @Test
+    fun progressWithoutALoginGoesToTheAccount() = runTest {
+        repository.watched("", a, 600, 6000)
+        repository.watched("", b, 700, 6000)
+        store.put(ProgressEntity("u", b, 100, false, now - 5, dirty = false))
+        repository.sync("u", emptyList())
+        assertNull(store.get("", a))
+        // a was sent for the account; b keeps the account's own state.
+        assertEquals(listOf(a), api.sent.flatten().map { it.itemId })
+        assertEquals(100, store.get("u", b)!!.positionSeconds)
+    }
+
+    @Test
+    fun aChangeFromAResetClockIsSentOnceTheClockIsRight() = runTest {
+        clock = 1_000
+        repository.watched("u", a, 600, 6000)
+        clock = now
+        repository.sync("u", listOf(a))
+        assertEquals(ProgressRules.formatTime(now), api.sent.single().single().updatedAt)
     }
 
     @Test

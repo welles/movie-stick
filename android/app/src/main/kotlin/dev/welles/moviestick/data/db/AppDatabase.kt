@@ -63,6 +63,9 @@ interface ProgressDao : dev.welles.moviestick.data.progress.ProgressStore {
 
     @Upsert
     override suspend fun put(entity: ProgressEntity)
+
+    @Query("DELETE FROM progress WHERE accountId = :accountId AND itemId = :itemId")
+    override suspend fun delete(accountId: String, itemId: String)
 }
 
 @Database(

@@ -219,7 +219,7 @@ private fun Controls(playback: Playback, onClose: () -> Unit, onTracks: () -> Un
 
         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
             BigButton(Icons.Default.Replay10, "10 Sekunden zurück", 64) { playback.seekBy(-10); onTouch() }
-            BigButton(if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (playback.isPlaying) "Pause" else "Abspielen", 96) {
+            BigButton(if (playback.wantsToPlay) Icons.Default.Pause else Icons.Default.PlayArrow, if (playback.wantsToPlay) "Pause" else "Abspielen", 96) {
                 playback.togglePlay(); onTouch()
             }
             BigButton(Icons.Default.Forward10, "10 Sekunden vor", 64) { playback.seekBy(10); onTouch() }

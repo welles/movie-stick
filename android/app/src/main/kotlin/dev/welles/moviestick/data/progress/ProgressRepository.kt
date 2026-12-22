@@ -22,6 +22,7 @@ interface ProgressStore {
     suspend fun dirty(accountId: String): List<ProgressEntity>
     suspend fun getAll(accountId: String, itemIds: List<String>): List<ProgressEntity>
     suspend fun put(entity: ProgressEntity)
+    suspend fun delete(accountId: String, itemId: String)
 }
 
 /** Position and "watched" per account (spec 3.5): kept here, synced with Jellyfin through the server at home. */
@@ -58,6 +59,7 @@ class ProgressRepository(
         isCurrent: () -> Boolean = { true },
     ): Boolean = syncing.withLock {
         try {
+            local.withLock { prepare(accountId) }
             val sent = mutableSetOf<String>()
             val dirty = local.withLock { store.dirty(accountId) }
                 .filter { it.updatedAt >= ProgressRules.EARLIEST_MILLIS && ProgressRules.isJellyfinId(it.itemId) }
@@ -100,6 +102,22 @@ class ProgressRepository(
         }
     }
 
+    /** Before sending: what was watched without a login goes to this account (unless it has its own state for the
+     *  title), and changes made with a clock reset to before 2020 get the time now, once the clock is right again. */
+    private suspend fun prepare(accountId: String) {
+        if (accountId.isNotEmpty()) {
+            for (row in store.dirty(NO_ACCOUNT)) {
+                if (store.get(accountId, row.itemId) == null) store.put(row.copy(accountId = accountId, revision = 1))
+                store.delete(NO_ACCOUNT, row.itemId)
+            }
+        }
+        val now = clock()
+        if (now < ProgressRules.EARLIEST_MILLIS) return
+        for (row in store.dirty(accountId)) {
+            if (row.updatedAt < ProgressRules.EARLIEST_MILLIS) store.put(row.copy(updatedAt = now, revision = row.revision + 1))
+        }
+    }
+
     private fun ProgressEntity.toEntry() = ProgressEntry(
         itemId = itemId,
         positionSeconds = positionSeconds,
@@ -111,5 +129,7 @@ class ProgressRepository(
     private companion object {
         /** The server's limit per call. */
         const val MAX_ITEMS = 200
+        /** Progress made without a login. */
+        const val NO_ACCOUNT = ""
     }
 }
