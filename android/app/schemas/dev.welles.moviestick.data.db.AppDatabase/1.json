@@ -1,0 +1,43 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "e3a1147c4e0eb4154a805f0cc1501818",
+    "entities": [
+      {
+        "tableName": "stick_index",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`stickId` TEXT NOT NULL, `contentJson` TEXT NOT NULL, `indexedAt` INTEGER NOT NULL, PRIMARY KEY(`stickId`))",
+        "fields": [
+          {
+            "fieldPath": "stickId",
+            "columnName": "stickId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentJson",
+            "columnName": "contentJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "indexedAt",
+            "columnName": "indexedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "stickId"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e3a1147c4e0eb4154a805f0cc1501818')"
+    ]
+  }
+}

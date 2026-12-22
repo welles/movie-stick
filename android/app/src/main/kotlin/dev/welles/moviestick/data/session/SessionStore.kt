@@ -1,0 +1,103 @@
+package dev.welles.moviestick.data.session
+
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
+import android.util.Base64
+import com.google.crypto.tink.Aead
+import com.google.crypto.tink.KeyTemplates
+import com.google.crypto.tink.RegistryConfiguration
+import com.google.crypto.tink.aead.AeadConfig
+import com.google.crypto.tink.integration.android.AndroidKeysetManager
+import dev.welles.moviestick.BuildConfig
+import dev.welles.moviestick.data.api.ServerConnection
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
+
+/** The logged-in Jellyfin account of this installation. */
+data class Account(val userId: String, val userName: String)
+
+/** Device id, server address and login (spec 4.1). The device token is encrypted with a key in the Android
+ *  Keystore; the device id stays for the life of the installation (also across logins), as the server keys the
+ *  installation's state by it. */
+class SessionStore(context: Context) : ServerConnection {
+    private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    private val aead: Aead by lazy {
+        AeadConfig.register()
+        AndroidKeysetManager.Builder()
+            .withSharedPref(context, "keyset", "session_keys")
+            .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
+            .withMasterKeyUri("android-keystore://movie_stick_session")
+            .build()
+            .keysetHandle
+            .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+    }
+
+    val deviceId: String = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
+        prefs.edit().putString(KEY_DEVICE_ID, it).apply()
+    }
+
+    /** Shown in Jellyfin's device list. */
+    val deviceName: String = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        ?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}"
+
+    private val _account = MutableStateFlow(readAccount())
+    val account: StateFlow<Account?> = _account.asStateFlow()
+
+    private val _serverUrl = MutableStateFlow(prefs.getString(KEY_SERVER, null) ?: BuildConfig.DEFAULT_SERVER_URL)
+    val serverUrlFlow: StateFlow<String> = _serverUrl.asStateFlow()
+
+    override val baseUrl: String get() = _serverUrl.value
+    override val appVersion: String = BuildConfig.VERSION_NAME
+
+    @Volatile
+    private var cachedToken: String? = null
+
+    override val token: String?
+        get() = cachedToken ?: prefs.getString(KEY_TOKEN, null)?.let { decrypt(it) }?.also { cachedToken = it }
+
+    fun setServerUrl(url: String) {
+        val clean = url.trim().trimEnd('/')
+        prefs.edit().putString(KEY_SERVER, clean).apply()
+        _serverUrl.value = clean
+    }
+
+    fun saveLogin(token: String, account: Account) {
+        prefs.edit()
+            .putString(KEY_TOKEN, encrypt(token))
+            .putString(KEY_USER_ID, account.userId)
+            .putString(KEY_USER_NAME, account.userName)
+            .apply()
+        cachedToken = token
+        _account.value = account
+    }
+
+    fun clearLogin() {
+        prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).apply()
+        cachedToken = null
+        _account.value = null
+    }
+
+    private fun readAccount(): Account? {
+        val id = prefs.getString(KEY_USER_ID, null) ?: return null
+        val name = prefs.getString(KEY_USER_NAME, null) ?: return null
+        return if (prefs.contains(KEY_TOKEN)) Account(id, name) else null
+    }
+
+    private fun encrypt(value: String): String =
+        Base64.encodeToString(aead.encrypt(value.toByteArray(), deviceId.toByteArray()), Base64.NO_WRAP)
+
+    private fun decrypt(value: String): String? = runCatching {
+        String(aead.decrypt(Base64.decode(value, Base64.NO_WRAP), deviceId.toByteArray()))
+    }.getOrNull()
+
+    private companion object {
+        const val KEY_DEVICE_ID = "device_id"
+        const val KEY_SERVER = "server_url"
+        const val KEY_TOKEN = "token"
+        const val KEY_USER_ID = "user_id"
+        const val KEY_USER_NAME = "user_name"
+    }
+}
