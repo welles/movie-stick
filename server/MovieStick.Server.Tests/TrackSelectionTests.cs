@@ -142,6 +142,16 @@ public class TrackSelectionTests
     }
 
     [Fact]
+    public void OnlyAudioDescriptionStillGetsADefault()
+    {
+        var file = Media(Video(), Audio(1, "ger", "Deutsch (Hörfilm)"), Audio(2, "eng", "English"));
+        var german = TrackSelection.Select(file, LanguageMode.GermanElseOriginal, "en");
+        Assert.True(german.Audio.Single().Default);
+        var both = TrackSelection.Select(file, LanguageMode.GermanAndOriginal, "en");
+        Assert.Equal([false, true], both.Audio.Select(a => a.Default));
+    }
+
+    [Fact]
     public void ForcedInTheTitleCounts()
     {
         // TinkerBell: "de--forced--".

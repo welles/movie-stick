@@ -61,6 +61,15 @@ public sealed partial record TrackSelection(MediaStream Video, IReadOnlyList<Sel
         foreach (var language in audioLanguages)
             selectedAudio.AddRange(AudioOf(audio.Where(s => Languages.Normalize(s.Language) == language).ToList(), language, first: selectedAudio.Count == 0));
 
+        // The first language may have only audio description or commentary: then the first normal track of the
+        // following languages, or else the first track, is the default, so players do not guess.
+        if (selectedAudio.Count > 0 && !selectedAudio.Any(a => a.Default))
+        {
+            var fallback = selectedAudio.FindIndex(a => !a.Title.Contains(" – ", StringComparison.Ordinal));
+            if (fallback < 0) fallback = 0;
+            selectedAudio[fallback] = selectedAudio[fallback] with { Default = true };
+        }
+
         var selectedSubtitles = new List<SelectedTrack>();
         foreach (var language in subtitleLanguages)
             selectedSubtitles.AddRange(SubtitlesOf(subtitles.Where(s => Languages.Normalize(s.Language) == language).ToList(), language));

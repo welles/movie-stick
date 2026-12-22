@@ -23,7 +23,9 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
         var args = new List<string> { "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1" };
         if (hardware && !copy)
         {
-            args.AddRange(["-init_hw_device", $"qsv=hw:{qsvDevice}", "-filter_hw_device", "hw"]);
+            // QSV on top of a VAAPI device on the configured render node (the way Jellyfin does it): with
+            // "qsv=hw:<path>" ffmpeg would read the path as an implementation name and pick a node itself.
+            args.AddRange(["-init_hw_device", $"vaapi=va:{qsvDevice}", "-init_hw_device", "qsv=hw@va", "-filter_hw_device", "hw"]);
             if (DecodesOnGpu(video)) args.AddRange(["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]);
         }
         args.AddRange(["-i", source]);
@@ -103,6 +105,7 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
     public static bool CanCopyVideo(MediaInfo media, MediaStream video, QualityProfile profile) =>
         video.Codec == "hevc"
         && !video.IsInterlaced
+        && video.PixelFormat is null or "yuv420p" or "yuvj420p"
         && !video.IsHdrOrHighBitDepth
         && (video.Width ?? int.MaxValue) <= MaxWidth
         && (video.Height ?? int.MaxValue) <= MaxHeight

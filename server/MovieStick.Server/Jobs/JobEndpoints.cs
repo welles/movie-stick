@@ -85,8 +85,8 @@ internal static class JobEndpoints
                 job.Variant.State = VariantState.Queued;
                 job.Variant.Error = null;
             }
-            CacheCleaner.RepairIfFileMissing(job.Variant);
             await db.SaveChangesAsync(ct);
+            await WaitAgainIfGoneAsync(db, queue, job.Variant, job.DeviceId, ct);
             queue.Signal();
             return Results.Ok(ToInfo(job, queue));
         }, ct));
@@ -129,16 +129,8 @@ internal static class JobEndpoints
         {
             var variant = await VariantOfDeviceAsync(db, context, id, ct);
             if (variant is null) return NotFound();
-            if (CacheCleaner.RepairIfFileMissing(variant))
-            {
-                // The cache lost it: made again; the job shows "queued". A device that had it already and asks again
-                // waits for it again, so the queue picks it up.
-                var deviceId = context.Device().Device.Id;
-                foreach (var own in await db.Jobs.Where(j => j.VariantId == id && j.DeviceId == deviceId && j.State == JobState.Downloaded).ToListAsync(ct))
-                    own.State = JobState.Active;
-                await db.SaveChangesAsync(ct);
-                queue.Signal();
-            }
+            if (await WaitAgainIfGoneAsync(db, queue, variant, context.Device().Device.Id, ct))
+                return Results.Conflict(new ApiError("not_ready", "Die Datei ist noch nicht fertig."));
             if (variant is not { State: VariantState.Ready, FilePath: { } path })
                 return Results.Conflict(new ApiError("not_ready", "Die Datei ist noch nicht fertig."));
             await db.Variants.Where(v => v.Id == id).ExecuteUpdateAsync(v => v.SetProperty(x => x.LastUsedAt, time.GetUtcNow()), ct);
@@ -242,6 +234,19 @@ internal static class JobEndpoints
         await db.SaveChangesAsync(ct);
         queue.Signal();
         return Results.Ok(new CreateJobsResponse(created.Select(j => ToInfo(j, queue)).ToList(), plan.Items.Count - created.Count, estimated));
+    }
+
+    /// <summary>The file is not there (lost, or evicted from the cache): it is made again, and the device's downloaded
+    /// job waits for it again, so the queue picks it up. True if it has to be made.</summary>
+    private static async Task<bool> WaitAgainIfGoneAsync(MovieStickDb db, TranscodeQueue queue, Variant variant, string deviceId, CancellationToken ct)
+    {
+        CacheCleaner.RepairIfFileMissing(variant);
+        if (variant.State == VariantState.Ready) return false;
+        foreach (var own in await db.Jobs.Where(j => j.VariantId == variant.Id && j.DeviceId == deviceId && j.State == JobState.Downloaded).ToListAsync(ct))
+            own.State = JobState.Active;
+        await db.SaveChangesAsync(ct);
+        queue.Signal();
+        return true;
     }
 
     /// <summary>Runs a handler that changes a variant's state under <see cref="JobLock"/>.</summary>

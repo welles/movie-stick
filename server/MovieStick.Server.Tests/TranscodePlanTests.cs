@@ -39,6 +39,7 @@ public class TranscodePlanTests
     [InlineData("h264", 1920, 800, 800_000_000, "yuv420p")] // not HEVC
     [InlineData("hevc", 3840, 2160, 800_000_000, "yuv420p")] // larger than 1080p
     [InlineData("hevc", 1920, 1080, 800_000_000, "yuv420p10le")] // 10 bit
+    [InlineData("hevc", 1920, 1080, 800_000_000, "yuv444p")] // 4:4:4
     public void OnlySmallHevcIsCopied(string codec, int width, int height, long size, string pixelFormat) =>
         Assert.False(Plan(Media(codec, width, height, size, pixelFormat: pixelFormat)).CopiesVideo);
 
@@ -84,6 +85,14 @@ public class TranscodePlanTests
         var plan = Plan(Media(codec, 1920, 1080, 10_000_000_000, pixelFormat: pixelFormat));
         Assert.Equal(gpu, plan.Arguments.Contains("-hwaccel"));
         Assert.Equal(!gpu, plan.Arguments.Any(a => a.Contains("hwupload", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void QuickSyncUsesTheConfiguredRenderNode()
+    {
+        var args = Plan(Media("h264", 1920, 1080, 10_000_000_000)).Arguments.ToList();
+        Assert.Equal("vaapi=va:/dev/dri/renderD128", args[args.IndexOf("-init_hw_device") + 1]);
+        Assert.Contains("qsv=hw@va", args);
     }
 
     [Fact]

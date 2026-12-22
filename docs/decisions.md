@@ -59,6 +59,7 @@ Getestet auf dem Server (i7-14700, UHD 770) mit dem `jellyfin-ffmpeg` des Jellyf
 - **Länge prüfen** an der Videospur (Matroska-Tag `DURATION`), nicht an der längsten Spur der Quelle.
 - **Sammlungen in `item.json`**: nur die Sammlung, über die der Film ausgewählt wurde. Wer einen Film einzeln wählt, sieht ihn auf dem Stick nicht unter der Sammlung (Jellyfin hat keine schnelle Abfrage „Sammlungen eines Films“).
 - **Größenschätzung** schon beim Auswählen aus Jellyfins Spurliste (dieselben Regeln), ohne die Datei zu lesen; genaue Größe nach dem Transcodieren.
+- **GPU-Gerät**: `-init_hw_device vaapi=va:<Render-Knoten> -init_hw_device qsv=hw@va` (wie Jellyfin), so gilt `MovieStick__Transcode__QsvDevice` wirklich; bei `qsv=hw:<Pfad>` liest ffmpeg den Pfad als Implementierung und wählt selbst. Auf dem Server geprüft (falscher Knoten scheitert sofort).
 - **Image**: `jellyfin-ffmpeg7` (7.1.4, Ubuntu noble) aus Jellyfins Paketquelle; bringt den Intel-Treiber `iHD` selbst mit, braucht keine Gruppe für `/dev/dri/renderD128`.
 - **`--plan`** gibt die ffmpeg-Argumente für eine ffprobe-JSON aus, ohne etwas zu starten (zum Ausprobieren auf dem Server).
 - **Erprobt auf dem Server** (Argumente aus `--plan`, ausgeführt mit Jellyfins ffmpeg): „The Crown“ S03E06 (56 min, 1,95 GB) in 9,5 min zu 239 MB, Spuren und Markierungen wie geplant. „The Fall Guy“ (2 h 26 min, 42-GB-Remux, 7.1 TrueHD, PGS) in 26,6 min zu 1,26 GB (Video ≈ 0,9 Mbit/s), PGS übernommen, erzwungene Spur erkannt und markiert.

@@ -239,6 +239,24 @@ public class JobTests
     }
 
     [Fact]
+    public async Task EvictedFileOfADownloadedJobIsMadeAgainWhenAskedFor()
+    {
+        using var app = await AppAsync(cacheGigabytes: 0.000_001);
+        var client = await app.LoggedInClientAsync();
+        await ChooseAsync(client, FakeJellyfin.MovieId);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        var job = (await JobsAsync(client)).Single()!;
+        await client.PostAsync($"/api/jobs/{job["id"]}/downloaded", null);
+        await ChooseAsync(client, FakeJellyfin.SecondMovieId); // evicts the first file
+        await app.Queue.WaitUntilIdleAsync(Wait);
+
+        var variantId = job["variantId"]!.GetValue<string>();
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync($"/api/variants/{variantId}/file")).StatusCode);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/variants/{variantId}/file")).StatusCode);
+    }
+
+    [Fact]
     public async Task UnexpectedErrorFailsTheFileInsteadOfLeavingItStuck()
     {
         var app = new TestApp { FfprobePath = "/nonexistent/ffprobe" };
