@@ -20,6 +20,7 @@ class MemoryNode(
         MemoryNode(name, parentUri = uri).also { kids += it; it.block() }
 
     fun file(name: String, text: String = "", length: Long = text.length.toLong(), lastModified: Long = 0) {
+        kids.removeAll { it.name == name }
         kids += MemoryNode(name, text, length, lastModified, uri)
     }
 }

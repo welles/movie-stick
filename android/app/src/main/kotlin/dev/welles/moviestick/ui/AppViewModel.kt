@@ -26,7 +26,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     /** A different server: the login belongs to the old one, so it ends there (best effort) and here before the
      *  address changes; the device token never goes to the new address. */
-    fun setServerUrl(url: String) {
+    /** False (nothing changed) if [url] is no http(s) address with a host. */
+    fun setServerUrl(url: String): Boolean {
+        val parsed = runCatching { java.net.URI(url.trim()) }.getOrNull()
+        if (parsed == null || parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
         viewModelScope.launch {
             val session = container.session
             if (url.trim().trimEnd('/') != session.baseUrl && session.token != null) {
@@ -39,6 +42,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             session.setServerUrl(url)
             container.home.check()
         }
+        return true
     }
 
     /** Logs out on the server (also ends the Jellyfin session) and here; here even if the server cannot be reached. */

@@ -19,7 +19,8 @@ object StickSetup {
 
     fun prepare(top: StickNode, writer: StickWriter): Prepared {
         val root = top.child(StickIndexer.ROOT) ?: create { writer.createDirectory(top, StickIndexer.ROOT) }
-        val file = root.child(StickIndexer.STICK_FILE)
+        // An empty file (a first write that failed) holds no id anybody knows: it counts as missing.
+        val file = root.child(StickIndexer.STICK_FILE)?.takeIf { it.length > 0 || it.readText().isNotBlank() }
         if (file != null) {
             val id = try {
                 json.decodeFromString<StickInfo>(file.readText()).stickId
