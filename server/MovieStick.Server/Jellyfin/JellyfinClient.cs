@@ -138,6 +138,26 @@ public sealed class JellyfinClient(HttpClient http)
         return await ReadBodyAsync(() => response.Content.ReadAsByteArrayAsync(ct), ct);
     }
 
+    // ---- Progress ----
+
+    /// <summary>Position and "played" of several items for the user (missing ones: not visible to the account).</summary>
+    public async Task<List<BaseItem>> GetUserDataAsync(JellyfinDevice device, string userId, IReadOnlyCollection<string> itemIds, CancellationToken ct) =>
+        itemIds.Count == 0 ? [] : (await GetAsync<ItemsResult>(device,
+            $"Items?userId={userId}&Ids={string.Join(',', itemIds)}&EnableUserData=true&EnableImages=false", ct)).Items;
+
+    public async Task UpdateUserDataAsync(JellyfinDevice device, string userId, string itemId, long positionTicks, bool played, DateTimeOffset lastPlayed, CancellationToken ct)
+    {
+        using var request = Request(HttpMethod.Post, $"UserItems/{itemId}/UserData?userId={userId}", device);
+        request.Content = JsonContent.Create(new
+        {
+            PlaybackPositionTicks = positionTicks,
+            Played = played,
+            LastPlayedDate = lastPlayed.UtcDateTime,
+        }, options: RequestJson);
+        using var response = await SendAsync(request, ct, unauthorizedIsError: true);
+        EnsureSuccess(response);
+    }
+
     // ---- Plumbing ----
 
     private async Task<T> GetAsync<T>(JellyfinDevice device, string path, CancellationToken ct)

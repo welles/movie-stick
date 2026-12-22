@@ -66,3 +66,11 @@ Getestet auf dem Server (i7-14700, UHD 770) mit dem `jellyfin-ffmpeg` des Jellyf
 - **`--plan`** gibt die ffmpeg-Argumente für eine ffprobe-JSON aus, ohne etwas zu starten (zum Ausprobieren auf dem Server).
 - **Erprobt auf dem Server** (Argumente aus `--plan`, ausgeführt mit Jellyfins ffmpeg): „The Crown“ S03E06 (56 min, 1,95 GB) in 9,5 min zu 239 MB, Spuren und Markierungen wie geplant. „The Fall Guy“ (2 h 26 min, 42-GB-Remux, 7.1 TrueHD, PGS) in 26,6 min zu 1,26 GB (Video ≈ 0,9 Mbit/s), PGS übernommen, erzwungene Spur erkannt und markiert.
 - **Doppelte Tonfassungen** (z. B. Deutsch 7.1 TrueHD und 5.1 AC3): nur die mit den meisten Kanälen (Entscheidung vom 22.12.2026); spart bei „Mittel“ gut 140 MB je Film.
+
+## Installation, Update-Kanal und Fortschritt (Schritt 4)
+
+- **Ohne Login**: `/` (Installationsseite), `/api/meta`, `/api/app`, `/api/app/movie-stick.apk`. Die Seite zeigt nur den Knopf „App installieren“ und die Version.
+- **`/api/meta`**: Server-Version, `apiVersion` (1), `minAppVersionCode` (`MovieStick__MinAppVersionCode`, Standard 0), Profilversion, die drei Stufen (Mittel als Standard) und die drei Spracheinstellungen mit deutschen Namen, dazu die angebotene App-Version. Die App liest Stufen und Sprachen von hier, damit sie sich ohne App-Update ändern lassen.
+- **Update-Kanal** wie notes-app (`versionCode`, `versionName`, Größe, SHA-256; `no-store`), eine App, Dateien unter `/app/android/` im Image.
+- **Fortschritt in einem Aufruf**: `POST /api/progress` mit dem Stand der App und dessen Zeitpunkt; der Server vergleicht mit `LastPlayedDate` in Jellyfin, schreibt den neueren dorthin und antwortet pro Titel mit dem geltenden Stand (`app`, `jellyfin`, `same`). Gesehen heißt Position 0 (wie in Jellyfin). Titel, die das Konto nicht sieht, werden übersprungen.
+- **Nicht gegen das echte Jellyfin geschrieben** (würde den Wiedergabestand eines echten Kontos ändern); geprüft gegen die OpenAPI von 12.4 und das nachgebaute Jellyfin. Der erste echte Abgleich kommt beim Test mit dem Tablet.

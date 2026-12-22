@@ -34,6 +34,14 @@ public sealed class FakeJellyfin : HttpMessageHandler
     public HashSet<string> ForbiddenTokens { get; } = [];
     /// <summary>Items the account no longer sees.</summary>
     public HashSet<string> HiddenItems { get; } = [];
+    /// <summary>Position and "played" per item as Jellyfin keeps them (set by tests or by the server's updates).</summary>
+    public Dictionary<string, JsonObject> UserData { get; } = [];
+
+    private JsonObject WithUserData(JsonObject item)
+    {
+        if (UserData.TryGetValue(item["Id"]!.GetValue<string>(), out var data)) item["UserData"] = data.DeepClone();
+        return item;
+    }
     public int ImageRequests { get; private set; }
 
     public void Revoke(string token) => validTokens.Remove(token);
@@ -80,7 +88,11 @@ public sealed class FakeJellyfin : HttpMessageHandler
 
         if (path == "Items")
         {
-            if (query["Ids"] is { } ids) return Json(Result(AllItems().Where(i => i["Id"]!.GetValue<string>() == ids && !HiddenItems.Contains(ids))));
+            if (query["Ids"] is { } ids)
+            {
+                var wanted = ids.Split(',').Where(id => !HiddenItems.Contains(id)).ToHashSet();
+                return Json(Result(AllItems().Where(i => wanted.Contains(i["Id"]!.GetValue<string>())).Select(WithUserData)));
+            }
             if (query["ParentId"] == CollectionId) return Json(Result(AllItems().Where(i => i["Type"]!.GetValue<string>() == "Movie")));
             var type = query["IncludeItemTypes"];
             var search = query["SearchTerm"];
@@ -100,6 +112,18 @@ public sealed class FakeJellyfin : HttpMessageHandler
             return Json(Result(episodes
                 .Where(e => query["seasonId"] is not { } season || e["SeasonId"]!.GetValue<string>() == season)
                 .Select(WithMedia)));
+        }
+        if (request.Method == HttpMethod.Post && path.StartsWith("UserItems/") && path.EndsWith("/UserData"))
+        {
+            var id = path.Split('/')[1];
+            var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
+            UserData[id] = new JsonObject
+            {
+                ["Played"] = body["Played"]!.GetValue<bool>(),
+                ["PlaybackPositionTicks"] = body["PlaybackPositionTicks"]!.GetValue<long>(),
+                ["LastPlayedDate"] = body["LastPlayedDate"]!.GetValue<string>(),
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
         }
         if (path.StartsWith("Items/") && path.Contains("/Images/"))
         {
