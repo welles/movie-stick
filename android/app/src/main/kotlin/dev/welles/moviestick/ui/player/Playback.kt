@@ -69,6 +69,15 @@ class Playback(context: Context, private val container: AppContainer, private va
     /** The screen is on show: only then a title starts by itself (not a next episode after Home was pressed). */
     var visible = true
 
+    /** Loaded while the screen was not on show: it starts once it is again. */
+    private var startWhenShown = false
+
+    fun shown() {
+        visible = true
+        if (startWhenShown && message == null) player.play()
+        startWhenShown = false
+    }
+
     private val accountId = container.session.account.value?.userId ?: ""
     private var choiceApplied = false
     private var lastSave = 0L
@@ -143,6 +152,7 @@ class Playback(context: Context, private val container: AppContainer, private va
         player.setMediaItem(MediaItem.fromUri(title.videoUri), startSeconds * 1000)
         player.prepare()
         player.playWhenReady = visible
+        startWhenShown = !visible
     }
 
     fun togglePlay() {
@@ -297,6 +307,8 @@ class Playback(context: Context, private val container: AppContainer, private va
     private fun failed(error: PlaybackException) {
         save(positionMillis)
         cancelCountdown()
+        // Stopped for good: the screen may go off.
+        player.pause()
         val io = error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
         message = if (io) STICK_GONE else "Dieser Titel lässt sich nicht abspielen."
         // Was the stick pulled? The list shows it right after.
