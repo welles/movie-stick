@@ -393,9 +393,10 @@ private fun notificationPermission(): () -> Unit {
 private fun JobList(vm: CatalogViewModel, modifier: Modifier) {
     val jobs by vm.jobs.collectAsStateWithLifecycle()
     val status by vm.downloads.collectAsStateWithLifecycle()
-    val open = jobs.filter { it.state != "downloaded" }
+    // Known states only: a cancelled job (or a newer state) is neither open nor on the stick.
+    val open = jobs.filter { it.state in setOf("queued", "transcoding", "ready", "failed") }
     val done = jobs.filter { it.state == "downloaded" }.takeLast(30).reversed()
-    if (jobs.isEmpty()) return Message(modifier, "Noch nichts ausgewählt")
+    if (open.isEmpty() && done.isEmpty()) return Message(modifier, "Noch nichts ausgewählt")
     LazyColumn(modifier, contentPadding = PaddingValues(bottom = 32.dp)) {
         status.paused?.takeIf { open.any { it.state == "ready" } }?.let { reason ->
             item {
