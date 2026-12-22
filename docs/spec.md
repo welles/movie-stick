@@ -205,7 +205,7 @@ Der Dienst ist nur im Heimnetz erreichbar und verlangt zusätzlich das Geräte-T
 | `GET /api/variants/{id}/item` | Metadaten für `item.json` auf dem Stick |
 | `POST /api/stick/removed` | Titel wurden vom Stick gelöscht |
 | `POST /api/progress` / `GET /api/progress?ids=` | Abgleich Position/gesehen mit Jellyfin |
-| `GET /api/app` / `GET /api/app/apk` | Update-Kanal (`versionCode`, `versionName`, `size`, `sha256`) / APK |
+| `GET /api/app` / `GET /api/app/movie-stick.apk` | Update-Kanal (`versionCode`, `versionName`, `size`, `sha256`) / APK |
 
 ### 4.5 Konfiguration (Umgebungsvariablen)
 
