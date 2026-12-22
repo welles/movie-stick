@@ -1,5 +1,6 @@
 package dev.welles.moviestick.ui
 
+import dev.welles.moviestick.data.login.LoginFlow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,7 +58,7 @@ fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
         Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Mit Jellyfin anmelden", style = MaterialTheme.typography.headlineSmall)
             when (val current = state) {
-                is LoginViewModel.State.QuickConnect -> {
+                is LoginFlow.State.QuickConnect -> {
                     Text("Code in Jellyfin bestätigen", style = MaterialTheme.typography.titleMedium)
                     Text(
                         current.code.chunked(3).joinToString(" "),
@@ -88,7 +89,7 @@ fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
                         keyboardActions = KeyboardActions(onDone = { login.loginWithPassword(login.username, password) }),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    val busy = current == LoginViewModel.State.Busy
+                    val busy = current == LoginFlow.State.Busy
                     Button(
                         onClick = { login.loginWithPassword(login.username, password) },
                         enabled = !busy && login.username.isNotBlank(),
@@ -100,9 +101,9 @@ fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
                     }
                     if (cancel != null) TextButton(onClick = cancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Abbrechen") }
                     when (current) {
-                        is LoginViewModel.State.Failed -> Text(current.message, color = MaterialTheme.colorScheme.error)
-                        LoginViewModel.State.QuickConnectExpired -> Text("Der Code ist abgelaufen.", color = MaterialTheme.colorScheme.error)
-                        LoginViewModel.State.Busy -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+                        is LoginFlow.State.Failed -> Text(current.message, color = MaterialTheme.colorScheme.error)
+                        LoginFlow.State.QuickConnectExpired -> Text("Der Code ist abgelaufen.", color = MaterialTheme.colorScheme.error)
+                        LoginFlow.State.Busy -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
                         else -> Unit
                     }
                 }

@@ -16,9 +16,13 @@ class HomeMonitorTest {
         var reachable = true
         val monitor = HomeMonitor(this, isServerReachable = { reachable })
         assertEquals(Place.Unknown, monitor.place.value)
-        assertEquals(Place.Home, monitor.checkNow())
+        monitor.check()
+        advanceUntilIdle()
+        assertEquals(Place.Home, monitor.place.value)
         reachable = false
-        assertEquals(Place.Away, monitor.checkNow())
+        monitor.check()
+        advanceUntilIdle()
+        assertEquals(Place.Away, monitor.place.value)
     }
 
     @Test

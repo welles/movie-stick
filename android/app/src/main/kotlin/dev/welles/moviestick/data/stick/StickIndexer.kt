@@ -107,8 +107,18 @@ object StickIndexer {
 
     fun partName(fileName: String, deviceId: String) = ".$fileName.$deviceId.part"
 
-    private inline fun <reified T> read(node: StickNode): T? =
-        runCatching { json.decodeFromString<T>(node.readText()) }.getOrNull()
+    /** A broken JSON file only drops its title; an I/O error (stick pulled out) aborts the scan instead of making
+     *  the stick look emptier than it is. */
+    private inline fun <reified T> read(node: StickNode): T? {
+        val text = node.readText()
+        return try {
+            json.decodeFromString<T>(text)
+        } catch (e: kotlinx.serialization.SerializationException) {
+            null
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
 
     private val StickNode.extension: String get() = name.substringAfterLast('.', "").lowercase()
 }

@@ -131,7 +131,7 @@ class StickRepository(
             val present = SafStickNode.root(resolver, treeUri ?: Uri.EMPTY) != null
             _state.value = when {
                 ready != null && present -> ready.copy(refreshing = false)
-                present && (e is StickNotWritableException || e is StickUnreadableException) -> StickState.NotWritable
+                present && e is StickNotWritableException -> StickState.NotWritable
                 present -> StickState.Unreadable
                 else -> StickState.Missing
             }

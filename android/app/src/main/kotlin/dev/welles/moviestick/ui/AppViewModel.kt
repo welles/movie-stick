@@ -1,5 +1,6 @@
 package dev.welles.moviestick.ui
 
+import dev.welles.moviestick.data.session.ServerAddress
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,11 +29,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
      *  address changes; the device token never goes to the new address. */
     /** False (nothing changed) if [url] is no http(s) address with a host. */
     fun setServerUrl(url: String): Boolean {
-        val parsed = runCatching { java.net.URI(url.trim()) }.getOrNull()
-        if (parsed == null || parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
+        val clean = ServerAddress.normalize(url) ?: return false
         val session = container.session
-        if (url.trim().trimEnd('/') != session.baseUrl) endLogin()
-        session.setServerUrl(url)
+        if (clean != session.baseUrl) endLogin()
+        session.setServerUrl(clean)
         container.home.check()
         return true
     }
