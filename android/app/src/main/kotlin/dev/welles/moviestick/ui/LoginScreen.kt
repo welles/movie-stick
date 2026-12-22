@@ -47,7 +47,6 @@ fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
     val cancel = onCancel?.let { { login.cancelQuickConnect(); it() } }
     if (cancel != null) BackHandler(onBack = cancel)
     val state by login.state.collectAsStateWithLifecycle()
-    var username by rememberSaveable { mutableStateOf("") }
     // Not saveable: the saved state lives outside the app; losing the password on rotation is fine.
     var password by remember { mutableStateOf("") }
 
@@ -72,8 +71,8 @@ fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
                 }
                 else -> {
                     OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it },
+                        value = login.username,
+                        onValueChange = { login.username = it },
                         label = { Text("Benutzername") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
@@ -86,13 +85,13 @@ fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { login.loginWithPassword(username, password) }),
+                        keyboardActions = KeyboardActions(onDone = { login.loginWithPassword(login.username, password) }),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val busy = current == LoginViewModel.State.Busy
                     Button(
-                        onClick = { login.loginWithPassword(username, password) },
-                        enabled = !busy && username.isNotBlank(),
+                        onClick = { login.loginWithPassword(login.username, password) },
+                        enabled = !busy && login.username.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Anmelden") }
                     HorizontalDivider()
