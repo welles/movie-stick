@@ -166,7 +166,9 @@ private fun Gestures(onTap: () -> Unit, onDoubleTap: (forward: Boolean) -> Unit,
                     onDragStart = { offset ->
                         left = offset.x < size.width / 2
                         val window = activity?.window
-                        brightness = window?.attributes?.screenBrightness?.takeIf { it >= 0 } ?: 0.5f
+                        // Without its own setting yet the window follows the system: start from there.
+                        brightness = window?.attributes?.screenBrightness?.takeIf { it >= 0 }
+                            ?: (android.provider.Settings.System.getInt(activity?.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) / 255f)
                         volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
                     },
                 ) { change, dragAmount ->
