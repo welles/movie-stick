@@ -10,6 +10,7 @@ namespace MovieStick.Server.Tests;
 public sealed class FakeJellyfin : HttpMessageHandler
 {
     public const string UserId = "f00dbabe00000000000000000000aaaa";
+    public const string OtherUserId = "f00dbabe00000000000000000000bbbb";
     public const string MovieId = "11111111111111111111111111111111";
     public const string SeriesId = "22222222222222222222222222222222";
     public const string Season1Id = "33333333333333333333333333333331";
@@ -23,6 +24,15 @@ public sealed class FakeJellyfin : HttpMessageHandler
     public List<(HttpMethod Method, string PathAndQuery, string? Authorization)> Requests { get; } = [];
     public bool QuickConnectConfirmed { get; set; }
     public bool LogoutTimesOut { get; set; }
+    public bool QuickConnectDisabled { get; set; }
+    /// <summary>Library calls fail as if Jellyfin were down.</summary>
+    public bool Down { get; set; }
+    /// <summary>Library calls answer 200 with an HTML page (a proxy in front of Jellyfin).</summary>
+    public bool HtmlInsteadOfJson { get; set; }
+    /// <summary>Tokens Jellyfin answers with 403 (account disabled).</summary>
+    public HashSet<string> ForbiddenTokens { get; } = [];
+    /// <summary>Items the account no longer sees.</summary>
+    public HashSet<string> HiddenItems { get; } = [];
     public int ImageRequests { get; private set; }
 
     public void Revoke(string token) => validTokens.Remove(token);
@@ -40,11 +50,13 @@ public sealed class FakeJellyfin : HttpMessageHandler
             case "Users/AuthenticateByName":
             {
                 var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
-                return body["Username"]!.GetValue<string>() == "mama" && body["Pw"]!.GetValue<string>() == "geheim"
-                    ? Json(AuthResult())
+                var user = body["Username"]!.GetValue<string>();
+                return user is "mama" or "papa" && body["Pw"]!.GetValue<string>() == "geheim"
+                    ? Json(AuthResult(user))
                     : new HttpResponseMessage(HttpStatusCode.Unauthorized);
             }
             case "QuickConnect/Initiate":
+                if (QuickConnectDisabled) return new HttpResponseMessage(HttpStatusCode.Unauthorized);
                 return Json(new { Authenticated = false, Secret = "qc-secret", Code = "123456" });
             case "QuickConnect/Connect":
                 return query["secret"] == "qc-secret"
@@ -60,10 +72,14 @@ public sealed class FakeJellyfin : HttpMessageHandler
 
         if (TokenOf(auth) is not { } token || !validTokens.Contains(token))
             return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        if (ForbiddenTokens.Contains(token)) return new HttpResponseMessage(HttpStatusCode.Forbidden);
+        if (Down) throw new HttpRequestException("Connection refused");
+        if (HtmlInsteadOfJson)
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>Bad Gateway</html>", Encoding.UTF8, "text/html") };
 
         if (path == "Items")
         {
-            if (query["Ids"] is { } ids) return Json(Result(AllItems().Where(i => i["Id"]!.GetValue<string>() == ids)));
+            if (query["Ids"] is { } ids) return Json(Result(AllItems().Where(i => i["Id"]!.GetValue<string>() == ids && !HiddenItems.Contains(ids))));
             if (query["ParentId"] == CollectionId) return Json(Result(AllItems().Where(i => i["Type"]!.GetValue<string>() == "Movie")));
             var type = query["IncludeItemTypes"];
             var search = query["SearchTerm"];
@@ -90,11 +106,12 @@ public sealed class FakeJellyfin : HttpMessageHandler
         return new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
-    private object AuthResult()
+    private object AuthResult(string user = "mama")
     {
         var token = $"jf-token-{Interlocked.Increment(ref tokenCounter)}";
         validTokens.Add(token);
-        return new { User = new { Id = UserId, Name = "mama" }, AccessToken = token, ServerId = "server" };
+        var id = user == "mama" ? UserId : OtherUserId;
+        return new { User = new { Id = id, Name = user }, AccessToken = token, ServerId = "server" };
     }
 
     private static string? TokenOf(string? auth)

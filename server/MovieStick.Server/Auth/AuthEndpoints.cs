@@ -33,7 +33,7 @@ internal static class AuthEndpoints
             if (result is null)
                 return Results.Json(new ApiError("invalid_credentials", "Benutzername oder Passwort stimmt nicht."), statusCode: 401);
 
-            return Results.Ok(await RegisterAsync(db, time, device, result, ct));
+            return Results.Ok(await RegisterAsync(db, time, jellyfin, device, result, ct));
         }).RequireRateLimiting(LoginRateLimit);
 
         auth.MapPost("/quickconnect", async (QuickConnectStartRequest body, JellyfinClient jellyfin, QuickConnectRequests requests, CancellationToken ct) =>
@@ -58,10 +58,21 @@ internal static class AuthEndpoints
             }
             if (!state.Authenticated) return Results.Ok(new QuickConnectStateResponse("pending"));
 
-            var result = await jellyfin.AuthenticateWithQuickConnectAsync(request.Device, request.Secret, ct);
-            requests.Remove(id);
+            // Of overlapping polls only the one that claims the request logs in; the others answer "pending" (the app
+            // polls with one request at a time).
+            if (requests.Take(id) is null) return Results.Ok(new QuickConnectStateResponse("pending"));
+            AuthenticationResult? result;
+            try
+            {
+                result = await jellyfin.AuthenticateWithQuickConnectAsync(request.Device, request.Secret, ct);
+            }
+            catch (JellyfinUnavailableException)
+            {
+                requests.Restore(id, request);
+                throw;
+            }
             if (result is null) return Results.Ok(new QuickConnectStateResponse("expired"));
-            var login = await RegisterAsync(db, time, request.Device, result, ct);
+            var login = await RegisterAsync(db, time, jellyfin, request.Device, result, ct);
             return Results.Ok(new QuickConnectStateResponse("authenticated", login.Token, login.User));
         });
 
@@ -82,11 +93,20 @@ internal static class AuthEndpoints
     }
 
     /// <summary>Stores the device (replacing an earlier login of the same installation) and issues its token.</summary>
-    private static async Task<LoginResponse> RegisterAsync(MovieStickDb db, TimeProvider time, JellyfinDevice device, AuthenticationResult result, CancellationToken ct)
+    private static async Task<LoginResponse> RegisterAsync(MovieStickDb db, TimeProvider time, JellyfinClient jellyfin, JellyfinDevice device, AuthenticationResult result, CancellationToken ct)
     {
         var token = DeviceTokens.Create();
         var now = time.GetUtcNow();
         var entity = await db.Devices.FindAsync([device.DeviceId], ct);
+        if (entity is not null && entity.JellyfinUserId != result.User.Id)
+        {
+            // The installation now belongs to another account: end the old account's Jellyfin session and start the
+            // device over, so nothing of the old account (later: its jobs) carries over.
+            await jellyfin.LogoutAsync(new JellyfinDevice(entity.Id, entity.Name, entity.JellyfinToken), ct);
+            db.Devices.Remove(entity);
+            await db.SaveChangesAsync(ct);
+            entity = null;
+        }
         if (entity is null)
         {
             entity = new Device

@@ -76,7 +76,7 @@ internal static partial class LibraryEndpoints
             if (!ItemIdPattern().IsMatch(id) || !ImageCache.Types.Contains(type)) return NotFound();
             if (tag is not null && !ItemIdPattern().IsMatch(tag)) return NotFound();
             // Widths in steps of 100 px, so the cache does not fill with nearly identical sizes.
-            var width = Math.Clamp((int)Math.Ceiling((maxWidth ?? 400) / 100.0) * 100, 100, 1920);
+            var width = Math.Min((int)Math.Ceiling(Math.Clamp(maxWidth ?? 400, 1, 1920) / 100.0) * 100, 1920);
 
             var device = context.Device();
             var image = await images.GetAsync(device.Jellyfin, device.UserId, id, type, width, tag, ct);

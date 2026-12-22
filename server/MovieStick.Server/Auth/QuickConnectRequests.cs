@@ -28,6 +28,12 @@ internal sealed class QuickConnectRequests(TimeProvider time, IOptions<MovieStic
 
     public void Remove(string id) => pending.TryRemove(id, out _);
 
+    /// <summary>Claims a request for its login: of polls that overlap, only one gets it.</summary>
+    public Pending? Take(string id) => pending.TryRemove(id, out var request) ? request : null;
+
+    /// <summary>Puts a claimed request back when its login failed for a passing reason.</summary>
+    public void Restore(string id, Pending request) => pending.TryAdd(id, request);
+
     private void RemoveExpired()
     {
         var limit = time.GetUtcNow() - options.Value.Auth.QuickConnectTimeout;

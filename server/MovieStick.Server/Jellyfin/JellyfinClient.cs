@@ -119,7 +119,7 @@ public sealed class JellyfinClient(HttpClient http)
         using var response = await SendAsync(request, ct, unauthorizedIsError: true);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         EnsureSuccess(response);
-        return await response.Content.ReadAsByteArrayAsync(ct);
+        return await ReadBodyAsync(() => response.Content.ReadAsByteArrayAsync(ct), ct);
     }
 
     // ---- Plumbing ----
@@ -164,7 +164,8 @@ public sealed class JellyfinClient(HttpClient http)
             throw new JellyfinUnavailableException("Jellyfin did not answer in time.", e);
         }
 
-        if (unauthorizedIsError && response.StatusCode == HttpStatusCode.Unauthorized)
+        // 401: token revoked; 403: the account may no longer use Jellyfin (e.g. disabled). Either way the device has to log in again.
+        if (unauthorizedIsError && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             response.Dispose();
             throw new JellyfinUnauthorizedException();
@@ -187,8 +188,23 @@ public sealed class JellyfinClient(HttpClient http)
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)
     {
         EnsureSuccess(response);
-        return await response.Content.ReadFromJsonAsync<T>(Json, ct)
+        return await ReadBodyAsync(() => response.Content.ReadFromJsonAsync<T>(Json, ct), ct)
                ?? throw new JellyfinUnavailableException("Jellyfin answered with an empty body.");
+    }
+
+    /// <summary>Reads a response body; a dropped connection or a body that is no JSON (e.g. a proxy's error page)
+    /// counts as Jellyfin being unavailable.</summary>
+    private static async Task<T> ReadBodyAsync<T>(Func<Task<T>> read, CancellationToken ct)
+    {
+        try
+        {
+            return await read();
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or System.Text.Json.JsonException
+                                      || (e is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            throw new JellyfinUnavailableException($"Jellyfin's answer could not be read: {e.Message}", e);
+        }
     }
 }
 
