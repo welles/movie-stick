@@ -30,6 +30,7 @@ class DownloadPlanTest {
     fun ownPartsStayWhileJobsWaitForeignOnesForAWeek() {
         val files = listOf(
             IncompleteFile("own", ".a.mkv.$me.part", me, now),
+            IncompleteFile("own-old", ".f.mkv.$me.part", me, now - 8 * day),
             IncompleteFile("foreign-new", ".b.mkv.$other.part", other, now - 2 * day),
             IncompleteFile("foreign-old", ".c.mkv.$other.part", other, now - 8 * day),
             IncompleteFile("video-old", "d.mkv", null, now - 8 * day),
@@ -39,7 +40,8 @@ class DownloadPlanTest {
         // Videos without a readable json are never deleted automatically.
         assertEquals(listOf("foreign-old"), DownloadPlan.leftovers(files, me, waiting, now).map { it.uri })
         val done = listOf(job("1", "a", "downloaded"))
-        assertEquals(listOf("own", "foreign-old"), DownloadPlan.leftovers(files, me, done, now).map { it.uri })
+        // A recent own part may belong to another login on this device.
+        assertEquals(listOf("own-old", "foreign-old"), DownloadPlan.leftovers(files, me, done, now).map { it.uri })
     }
 
     @Test

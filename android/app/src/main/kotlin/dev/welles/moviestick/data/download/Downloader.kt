@@ -86,6 +86,8 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                     place = placeFor(item, root, writer, withId = true)
                     continue
                 }
+                // Only an older version of this very title (its json says so) is replaced, never another's video.
+                if (video != null && !same) throw java.io.IOException("${place.videoName} belongs to another title")
                 break
             }
 
@@ -251,9 +253,14 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
 
     /** [name], unless that folder belongs to another title (by [idOf]): then the name with the id. */
     private fun folderName(parent: StickNode, name: String, id: String, idOf: (StickNode) -> String?): String {
-        val existing = parent.child(name)
+        // FAT and exFAT ignore case: a folder differing only in case (a title renamed so) is the same folder.
+        val existing = parent.children().firstOrNull { it.name.equals(name, ignoreCase = true) }
         val owner = existing?.takeIf { it.isDirectory }?.let(idOf)
-        return if (existing == null || owner == null || owner == id) name else StickNames.withId(name, id)
+        return when {
+            existing == null -> name
+            owner == null || owner == id -> existing.name
+            else -> StickNames.withId(name, id)
+        }
     }
 
     /** "S01E02 - Name", unless another episode has that name in the season (specials without numbers, or a json
