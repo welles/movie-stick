@@ -163,12 +163,16 @@ class ProgressRepositoryTest {
     fun progressWithoutALoginGoesToTheAccount() = runTest {
         repository.watched("", a, 600, 6000)
         repository.watched("", b, 700, 6000)
-        store.put(ProgressEntity("u", b, 100, false, now - 5, dirty = false))
+        repository.watched("", c, 800, 6000)
+        // The account's own state: newer for b, older for c.
+        store.put(ProgressEntity("u", b, 100, false, now + 5, dirty = false))
+        store.put(ProgressEntity("u", c, 100, false, now - 5, dirty = false))
         repository.sync("u", emptyList())
         assertNull(store.get("", a))
-        // a was sent for the account; b keeps the account's own state.
-        assertEquals(listOf(a), api.sent.flatten().map { it.itemId })
+        assertNull(store.get("", c))
+        assertEquals(setOf(a, c), api.sent.flatten().map { it.itemId }.toSet())
         assertEquals(100, store.get("u", b)!!.positionSeconds)
+        assertEquals(800, store.get("u", c)!!.positionSeconds)
     }
 
     @Test

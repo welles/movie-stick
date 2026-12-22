@@ -162,21 +162,15 @@ class Playback(context: Context, private val container: AppContainer, private va
 
     /** A jump into the last tenth arms the rule; a jump back before it ends it. */
     private fun noteSeek(targetMillis: Long) {
-        val limit = (player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return) * ProgressRules.WATCHED_FRACTION
-        jumpedTo = when {
-            targetMillis < limit -> null
-            // Into the last tenth, or on within it after such a jump: counted from the new place.
-            player.currentPosition < limit || jumpedTo != null -> targetMillis
-            else -> null
-        }
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
+        jumpedTo = ProgressRules.jumpedTo(player.currentPosition, targetMillis, duration, jumpedTo)
     }
 
     /** A jump never ends a title by itself (that would count as watched): it stops a few seconds before the end,
      *  or where playback already is. */
     fun seekTo(millis: Long) {
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
-        val target = (if (duration == null) millis else minOf(millis, maxOf(duration - END_MARGIN_MILLIS, player.currentPosition)))
-            .coerceAtLeast(0)
+        val target = ProgressRules.seekTarget(millis, player.currentPosition, duration)
         noteSeek(target)
         // Watching the end again: the next episode does not cut it off.
         cancelCountdown()
@@ -274,8 +268,7 @@ class Playback(context: Context, private val container: AppContainer, private va
             ?: current.item.item.runtimeSeconds.toLong()
         // Jumped into the last tenth (by mistake, to look at the credits): kept as it was until it really played
         // on there for a while or reached the end.
-        val jump = jumpedTo
-        if (!ended && jump != null && positionMillis - jump < SETTLE_MILLIS && positionMillis / 1000 >= durationSeconds * ProgressRules.WATCHED_FRACTION) return
+        if (ProgressRules.holdBack(positionMillis, durationSeconds * 1000, jumpedTo, ended)) return
         container.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             container.progress.watched(accountId, current.id, positionMillis.coerceAtLeast(0) / 1000, durationSeconds)
         }
@@ -334,8 +327,6 @@ class Playback(context: Context, private val container: AppContainer, private va
     private companion object {
         const val SEEK_MILLIS = 10_000L
         const val SAVE_EVERY_MILLIS = 10_000L
-        const val SETTLE_MILLIS = 60_000L
-        const val END_MARGIN_MILLIS = 5_000L
         const val COUNTDOWN_SECONDS = 10
         const val STICK_GONE = "Der Stick ist nicht mehr erreichbar. Die Stelle ist gemerkt."
     }

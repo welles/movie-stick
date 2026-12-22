@@ -146,6 +146,50 @@ class ProgressRulesTest {
     }
 
     @Test
+    fun specialsAreNotPartOfTheChain() {
+        val content = StickContent("stick", titles = listOf(episode("x1", 0, 1), episode("e1", 1, 1), episode("e2", 1, 2)))
+        assertNull(ProgressRules.nextEpisode(content, content.titles[0]))
+        assertEquals("e2", ProgressRules.nextEpisode(content, content.titles[1])?.id)
+        // A watched special does not offer S01E01.
+        assertEquals(emptyList<String>(), ProgressRules.continueWatching(content, mapOf(progress("x1", 0, true, 10))).map { it.id })
+    }
+
+    private val minute = 60_000L
+    private val film = 100 * minute
+
+    @Test
+    fun aJumpIntoTheLastTenthIsNoWatched() {
+        val jumped = ProgressRules.jumpedTo(50 * minute, 97 * minute, film, null)
+        assertEquals(97 * minute, jumped)
+        assertTrue(ProgressRules.holdBack(97 * minute + 5_000, film, jumped, ended = false))
+        // Played on a minute from there, or the real end: watched.
+        assertFalse(ProgressRules.holdBack(98 * minute + 1_000, film, jumped, ended = false))
+        assertFalse(ProgressRules.holdBack(97 * minute + 5_000, film, jumped, ended = true))
+    }
+
+    @Test
+    fun furtherJumpsCountFromTheNewPlaceAndAJumpBackEndsTheRule() {
+        val jumped = ProgressRules.jumpedTo(50 * minute, 97 * minute, film, null)
+        // Corrected by 10 s back, still in the last tenth: still held back.
+        val corrected = ProgressRules.jumpedTo(97 * minute, 97 * minute - 10_000, film, jumped)
+        assertEquals(97 * minute - 10_000, corrected)
+        assertTrue(ProgressRules.holdBack(97 * minute, film, corrected, ended = false))
+        assertNull(ProgressRules.jumpedTo(97 * minute, 40 * minute, film, corrected))
+        // Playing into the last tenth and jumping within it: no rule.
+        assertNull(ProgressRules.jumpedTo(92 * minute, 93 * minute, film, null))
+        assertFalse(ProgressRules.holdBack(95 * minute, film, null, ended = false))
+    }
+
+    @Test
+    fun aJumpStopsBeforeTheEnd() {
+        assertEquals(film - 5_000, ProgressRules.seekTarget(film, 40 * minute, film))
+        // Already closer to the end: it stays where it is.
+        assertEquals(film - 2_000, ProgressRules.seekTarget(film + 8_000, film - 2_000, film))
+        assertEquals(0, ProgressRules.seekTarget(-5_000, 3_000, film))
+        assertEquals(12_000, ProgressRules.seekTarget(12_000, 2_000, null))
+    }
+
+    @Test
     fun theNextEpisodeCrossesSeasons() {
         val content = StickContent("stick", titles = listOf(episode("e3", 2, 1), episode("e1", 1, 1), episode("e2", 1, 2)))
         assertEquals("e3", ProgressRules.nextEpisode(content, content.titles[2])?.id)

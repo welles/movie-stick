@@ -165,7 +165,7 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                 val latest = episodes.filter { progress[it.id].let { p -> ProgressRules.inProgress(p) || p?.played == true } }
                     .maxByOrNull { progress[it.id]!!.updatedAt }
                 var season by rememberSaveable(openSeries) {
-                    mutableStateOf(latest?.let { it.item.item.seasonNumber ?: 0 } ?: seasons.firstOrNull() ?: 0)
+                    mutableStateOf(latest?.let { it.item.item.seasonNumber ?: 0 } ?: seasons.firstOrNull { it != 0 } ?: seasons.firstOrNull() ?: 0)
                 }
                 if (seasons.size > 1) {
                     PrimaryScrollableTabRow(selectedTabIndex = seasons.indexOf(season).coerceAtLeast(0), edgePadding = 16.dp) {
