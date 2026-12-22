@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import dev.welles.moviestick.data.db.ProgressEntity
 import kotlinx.coroutines.launch
@@ -69,12 +70,14 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     /** Short notes for a snackbar ("2 Titel gelöscht"). */
     val messages: kotlinx.coroutines.flow.SharedFlow<String> = _messages
 
-    private val _deleting = kotlinx.coroutines.flow.MutableStateFlow(false)
-    val deleting: StateFlow<Boolean> = _deleting
+    /** Deletions running or waiting. */
+    private val _deleting = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val deleting: StateFlow<Boolean> = _deleting.map { it > 0 }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    /** "Vom Stick löschen" (spec 3.4); also away from home. Not two at once: the second waits on the stick anyway. */
+    /** "Vom Stick löschen" (spec 3.4); also away from home. One after another: the stick's scan lock queues them. */
     fun delete(ids: Set<String>) {
-        if (ids.isEmpty() || !_deleting.compareAndSet(false, true)) return
+        if (ids.isEmpty()) return
+        _deleting.update { it + 1 }
         container.scope.launch {
             try {
                 val deleted = container.deleteFromStick(ids)
@@ -86,7 +89,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                     },
                 )
             } finally {
-                _deleting.value = false
+                _deleting.update { it - 1 }
             }
         }
     }

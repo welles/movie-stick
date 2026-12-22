@@ -9,12 +9,18 @@ import kotlinx.serialization.json.Json
 object StickEraser {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Returns the ids deleted. [remaining]: ids still on the stick afterwards, for the collections. */
-    fun delete(root: StickNode, writer: StickWriter, titles: List<StickTitle>, remaining: Set<String>): Set<String> {
-        if (titles.isEmpty()) return emptySet()
+    /** Returns the ids deleted. [remaining]: ids of the other titles on the stick, for the collections. */
+    fun delete(
+        root: StickNode,
+        writer: StickWriter,
+        titles: List<StickTitle>,
+        remaining: Set<String>,
+        /** Filled as titles go, so the ids already deleted survive an error part-way (stick pulled out). */
+        deleted: MutableSet<String> = mutableSetOf(),
+    ): Set<String> {
+        if (titles.isEmpty()) return deleted
         val videos = titles.associateBy { it.videoUri }
         val metadata = titles.associateBy { it.metadataUri }
-        val deleted = mutableSetOf<String>()
 
         fun eraseIn(folder: StickNode): Boolean {
             val files = folder.children()
@@ -44,10 +50,12 @@ object StickEraser {
         }
         // Collections without any of their movies left: their folder would only hold the info.
         if (deleted.isNotEmpty()) {
+            // Titles that could not be deleted are still there too.
+            val stillThere = remaining + titles.map { it.id }.filter { it !in deleted }
             root.child(StickIndexer.COLLECTIONS)?.children()?.filter { it.isDirectory }?.forEach { folder ->
                 val info = folder.child(COLLECTION_FILE)?.let { runCatching { json.decodeFromString<CollectionInfo>(it.readText()) }.getOrNull() }
                     ?: return@forEach
-                if (info.movieIds.any { it in deleted } && info.movieIds.none { it in remaining }) {
+                if (info.movieIds.any { it in deleted } && info.movieIds.none { it in stillThere }) {
                     removeIfOnly(folder, writer, setOf(POSTER, COLLECTION_FILE))
                 }
             }

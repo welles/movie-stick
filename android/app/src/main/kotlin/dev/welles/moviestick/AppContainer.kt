@@ -73,7 +73,8 @@ class AppContainer(context: Context) {
     }
 
     init {
-        // Coming home (or starting there): look for an app update (spec 3.6); the app's start covers the foreground.
+        // Coming home, and every return to the foreground at home (the place starts as unknown then, see
+        // HomeMonitor.start): look for an app update (spec 3.6).
         scope.launch {
             home.place.collect { if (it == Place.Home) updater.checkIfDue() }
         }
