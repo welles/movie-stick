@@ -47,7 +47,12 @@ interface ServerConnection {
 }
 
 /** The server's HTTP API (spec 4.4). Every call throws [ApiException] on failure. */
-class ServerApi(private val http: HttpClient, private val connection: ServerConnection) : LoginBackend, DownloadApi {
+class ServerApi(
+    private val http: HttpClient,
+    private val connection: ServerConnection,
+    /** The server ended the login sent with a request (its token): from any call, so the login screen comes. */
+    private val loginEnded: (token: String) -> Unit = {},
+) : LoginBackend, DownloadApi {
 
     /** True if this server answers within [timeoutMillis]: the device is at home (spec 6.1). Any answer is not
      *  enough: a captive portal or another device at the address must not count as home, as the token and the
@@ -236,11 +241,15 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
             if (e is kotlinx.coroutines.CancellationException) throw e
             null
         }
-        return ApiException(
+        val exception = ApiException(
             error?.error?.ifEmpty { null } ?: "http_${response.status.value}",
             error?.message?.ifEmpty { null } ?: "Der Server hat einen Fehler gemeldet (${response.status.value}).",
             response.status.value,
         )
+        if (exception.needsLogin) {
+            response.call.request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")?.let(loginEnded)
+        }
+        return exception
     }
 
     companion object {

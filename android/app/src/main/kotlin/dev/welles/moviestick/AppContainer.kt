@@ -26,7 +26,8 @@ class AppContainer(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val session = SessionStore(context).also { scope.launch(Dispatchers.IO) { it.load() } }
     val http = ServerApi.httpClient()
-    val api = ServerApi(http, session)
+    // Only the login that was sent is cleared, not one made meanwhile.
+    val api = ServerApi(http, session) { token -> if (session.token == token) session.clearLogin() }
     val home = HomeMonitor(scope, isServerReachable = { api.isReachable() })
     val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "movie-stick.db")
         .setDriver(BundledSQLiteDriver())

@@ -13,6 +13,12 @@ import dev.welles.moviestick.data.stick.StickState
 fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean?, modifier: Modifier = Modifier) {
     val stick by app.stick.collectAsStateWithLifecycle()
     val login by containerViewModel { LoginViewModel(it) }.state.collectAsStateWithLifecycle()
+    // Back in the foreground the place is unknown until the home check answers: the catalog stays meanwhile if it was
+    // at home, instead of leaving and coming back at the top.
+    val lastKnown = androidx.compose.runtime.remember { arrayOf<Place?>(null) }
+    if (place != Place.Unknown) lastKnown[0] = place
+    @Suppress("NAME_SHADOWING")
+    val place = if (place == Place.Unknown && lastKnown[0] == Place.Home) Place.Home else place
     when {
         // The stored login is still being read (start).
         loggedIn == null -> Message(modifier, "")
