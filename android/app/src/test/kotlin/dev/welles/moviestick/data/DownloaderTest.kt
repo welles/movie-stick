@@ -7,7 +7,9 @@ import dev.welles.moviestick.data.api.JobInfo
 import dev.welles.moviestick.data.api.LibraryItem
 import dev.welles.moviestick.data.download.ChunkReader
 import dev.welles.moviestick.data.download.DownloadApi
+import dev.welles.moviestick.data.download.DownloadCancelledException
 import dev.welles.moviestick.data.download.DownloadCorruptException
+import dev.welles.moviestick.data.download.StickFullException
 import dev.welles.moviestick.data.download.Downloader
 import dev.welles.moviestick.data.download.StickNames
 import dev.welles.moviestick.data.stick.ItemMetadata
@@ -183,9 +185,47 @@ class DownloaderTest {
     }
 
     @Test
+    fun onlyTheRestHasToFitOnTheStick() = runTest {
+        val root = stick()
+        val api = FakeApi(movie()).apply { failAfter = 600_000 }
+        runCatching { Downloader(api, device).download(job(), root, MemoryWriter(root = root)) }
+        api.failAfter = null
+        // 1 MB file, about 600 KB there: 64 MB margin + the missing 400 KB fit, the whole MB plus margin would not.
+        val free = 64L * 1024 * 1024 + 450_000
+        Downloader(api, device).download(job(), root, MemoryWriter(root = root), freeBytes = { free })
+        assertEquals(listOf("j1"), api.confirmed)
+        try {
+            Downloader(FakeApi(movie("m2xxxxxxxx", "Anderer")), device).download(job("j2"), root, MemoryWriter(root = root), freeBytes = { free })
+            fail("no exception")
+        } catch (e: StickFullException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun cancelledTransferStopsAndDeletesItsPart() = runTest {
+        val root = stick()
+        val api = FakeApi(movie())
+        var reads = 0
+        try {
+            Downloader(api, device).download(job(), root, MemoryWriter(root = root), isCancelled = { ++reads > 3 })
+            fail("no exception")
+        } catch (e: DownloadCancelledException) {
+            // expected
+        }
+        assertTrue(root.at("Filme/Das Boot (1981)")!!.children().isEmpty())
+        assertTrue(api.confirmed.isEmpty())
+    }
+
+    @Test
     fun namesAreValidOnFat() {
         assertEquals("AC DC Live at River Plate", StickNames.clean("AC/DC: Live at \"River Plate\"?"))
         assertEquals("Titel", StickNames.clean(" ... "))
         assertEquals("Wer ist das", StickNames.clean("Wer ist das..."))
+        // Cut right after a dot: no dot at the end.
+        val long = "a".repeat(149) + ". und mehr"
+        assertEquals("a".repeat(149), StickNames.clean(long))
+        // Non-Latin names are cut by bytes.
+        assertTrue(StickNames.clean("映画".repeat(100)).encodeToByteArray().size <= 150)
     }
 }

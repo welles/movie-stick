@@ -56,6 +56,9 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     var section by mutableStateOf(Section.Movies)
         private set
     var search by mutableStateOf("")
+    /** The search the list was loaded with. */
+    var searched = ""
+        private set
     var sort by mutableStateOf(Sort.Added)
         private set
 
@@ -97,6 +100,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     fun reload() {
         loading?.cancel()
         if (section == Section.Jobs) return refreshJobs()
+        searched = search.trim()
         _list.value = ListState(loading = true)
         loading = viewModelScope.launch { load(start = 0) }
     }
@@ -118,7 +122,8 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
                 Section.Collections -> api.collections(query, sort.key, start, PAGE)
                 Section.Jobs -> return
             }
-            _list.update { ListState((if (start == 0) emptyList() else it.items) + page.items, page.total) }
+            // A title added meanwhile shifts the pages: no item twice (the grid keys by id).
+            _list.update { ListState(((if (start == 0) emptyList() else it.items) + page.items).distinctBy { item -> item.id }, page.total) }
         } catch (e: ApiException) {
             _list.update { it.copy(loading = false, error = e.message) }
         }
@@ -222,6 +227,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun cancel(job: JobInfo) {
+        container.downloads.cancel(job.id)
         viewModelScope.launch {
             try {
                 container.api.cancelJob(job.id)

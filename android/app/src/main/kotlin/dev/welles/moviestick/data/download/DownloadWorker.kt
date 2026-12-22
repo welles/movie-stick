@@ -37,6 +37,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 try {
                     setForeground(foregroundInfo(applicationContext, transfer))
                     showing = true
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: IllegalStateException) {
                     // Started in the background (Android 12+ forbids a foreground service then): runs without one,
                     // within WorkManager's time limit, and resumes in the next run.

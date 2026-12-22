@@ -39,6 +39,13 @@ class DownloadRunner(
     val status: StateFlow<DownloadStatus> = _status.asStateFlow()
     private val downloader = Downloader(api, session.deviceId)
 
+    private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** The job was cancelled: a transfer of it stops and its part file goes. */
+    fun cancel(jobId: String) {
+        cancelled += jobId
+    }
+
     /** "Erneut versuchen" for a transfer that failed here. */
     fun retry(jobId: String) {
         _status.update { it.copy(failed = it.failed - jobId) }
@@ -82,18 +89,20 @@ class DownloadRunner(
 
         val skip = mutableSetOf<String>()
         val corrupt = mutableSetOf<String>()
+        var full = false
         while (true) {
-            val next = DownloadPlan.next(jobs, skip + _status.value.failed.keys) ?: break
+            val next = DownloadPlan.next(jobs, skip + _status.value.failed.keys + cancelled) ?: break
             val title = DownloadPlan.title(next)
-            val free = stick.freeBytes()
-            if (free != null && free < next.bytes + SPACE_MARGIN) return pause(FULL)
             val transfer = Transfer(next.id, title, 0, next.bytes, jobs.count { it.state == "ready" && it.id !in skip })
             _status.update { it.copy(transfer = transfer) }
             foreground(transfer)
             try {
-                downloader.download(next, root, writer) { done, total ->
-                    _status.update { it.copy(transfer = transfer.copy(done = done, total = total)) }
-                }
+                downloader.download(
+                    next, root, writer,
+                    onProgress = { done, total -> _status.update { it.copy(transfer = transfer.copy(done = done, total = total)) } },
+                    freeBytes = { stick.freeBytes() },
+                    isCancelled = { next.id in cancelled },
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -108,17 +117,35 @@ class DownloadRunner(
                     e.status == 404 || e.status == 409 -> skip += next.id
                     else -> fail(next.id, e.message).also { skip += next.id }
                 }
+            } catch (e: StickFullException) {
+                // A smaller file further down may still fit.
+                full = true
+                skip += next.id
+            } catch (e: DownloadCancelledException) {
+                skip += next.id
             } catch (e: DownloadCorruptException) {
                 // Once more from the start; twice broken is a real problem.
                 if (!corrupt.add(next.id)) fail(next.id, "Die Datei kam beschädigt an.").also { skip += next.id }
             } catch (e: Exception) {
                 android.util.Log.w("DownloadRunner", "Writing to the stick failed", e)
-                stick.refresh()
-                return pause(if (stick.freeBytes() != null) NOT_WRITABLE else INSERT)
+                // Stick still there and readable: a problem of this title (a name the stick refuses), not of the
+                // stick, so the others go on.
+                val present = try {
+                    stick.openForWriting() != null
+                } catch (other: Exception) {
+                    false
+                }
+                if (!present) {
+                    stick.refresh()
+                    return pause(INSERT)
+                }
+                fail(next.id, "Ließ sich nicht auf den Stick schreiben.")
+                skip += next.id
             }
             stick.scan()
             jobs = jobsOrLater() ?: return
         }
+        pause(if (full) FULL else null)
         // Files still being made: look again soon.
         if (jobs.any { it.state == "queued" || it.state == "transcoding" }) scheduler.later(30.seconds)
     }
@@ -156,7 +183,5 @@ class DownloadRunner(
         const val NOT_WRITABLE = "Der Stick ist schreibgeschützt oder voll"
         const val UNREADABLE = "Der Stick lässt sich nicht lesen"
         const val FULL = "Auf dem Stick ist nicht genug Platz"
-        /** Kept free beyond the file (file system, json and posters). */
-        const val SPACE_MARGIN = 64L * 1024 * 1024
     }
 }
