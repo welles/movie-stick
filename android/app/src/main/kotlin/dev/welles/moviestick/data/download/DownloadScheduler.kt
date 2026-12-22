@@ -10,6 +10,13 @@ import kotlin.time.toJavaDuration
 /** Starts download runs through WorkManager: they go on in the background and after the app was closed. */
 class DownloadScheduler(context: Context) : DownloadTrigger {
     private val work by lazy { WorkManager.getInstance(context) }
+    private val prefs = context.getSharedPreferences("downloads", Context.MODE_PRIVATE)
+
+    override var openJobs: Boolean
+        get() = prefs.getBoolean(KEY_OPEN_JOBS, false)
+        set(value) {
+            if (value != openJobs) prefs.edit().putBoolean(KEY_OPEN_JOBS, value).apply()
+        }
 
     /** A run now, after the one running (new jobs, back at home, stick plugged in). */
     override fun now() {
@@ -35,5 +42,6 @@ class DownloadScheduler(context: Context) : DownloadTrigger {
     private companion object {
         const val NOW = "downloads"
         const val LATER = "downloads-later"
+        const val KEY_OPEN_JOBS = "open_jobs"
     }
 }

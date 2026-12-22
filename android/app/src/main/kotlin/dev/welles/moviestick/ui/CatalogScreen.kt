@@ -86,7 +86,7 @@ import java.util.Locale
 fun CatalogScreen(online: Boolean, modifier: Modifier = Modifier) {
     val vm = containerViewModel { CatalogViewModel(it) }
     // Also loads what is missing once the home check answered.
-    LaunchedEffect(online) { vm.setOnline(online) }
+    LaunchedEffect(online) { if (online) vm.wentOnline() }
     val snackbar = remember { SnackbarHostState() }
     val message by vm.message.collectAsStateWithLifecycle()
     val warning by vm.spaceWarning.collectAsStateWithLifecycle()

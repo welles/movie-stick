@@ -16,6 +16,7 @@ import dev.welles.moviestick.data.api.LibraryItem
 import dev.welles.moviestick.data.api.Page
 import dev.welles.moviestick.data.api.Season
 import dev.welles.moviestick.data.download.DownloadStatus
+import dev.welles.moviestick.data.home.Place
 import dev.welles.moviestick.data.stick.StickState
 import kotlinx.coroutines.Job
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -103,16 +104,15 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         reload()
     }
 
-    /** The list from the start (new section, search or sort). */
     /** Whether the server is known to be this home's right now. Not while the home check is pending (back in the
      *  foreground): the device may be elsewhere, and the token must not go to another host at the address. The
-     *  screen stays (list and scroll position) but asks nothing until it is known. */
-    var online = false
-        private set
+     *  screen stays (list and scroll position) but asks nothing until it is known. Read from the home check itself,
+     *  not pushed by the screen, so a poll restarting with the activity never sees a stale value. */
+    val online: Boolean get() = container.home.place.value == Place.Home
 
-    fun setOnline(value: Boolean) {
-        online = value
-        if (!value) return
+    /** The home check answered "at home": loads what is missing. */
+    fun wentOnline() {
+        if (!online) return
         // Titles opened while it was not known.
         stack.filter { it.details == null }.forEach { loadDetail(it.item) }
         if (section == Section.Jobs) refreshJobs()
@@ -123,6 +123,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         _message.value = "Einen Moment, die Verbindung wird noch geprüft"
     }
 
+    /** The list from the start (new section, search or sort). */
     fun reload() {
         // Loaded once the check answered (an empty list loads then): not the old section's or sort's items meanwhile.
         if (!online) {

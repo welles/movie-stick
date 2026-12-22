@@ -115,8 +115,12 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
             override fun close() {
                 try {
                     flush()
-                    // A failing sync means the stick is gone, which the next write shows anyway.
-                    runCatching { fd.sync() }
+                    // Not on the stick: a write failure, before the title counts as complete.
+                    try {
+                        fd.sync()
+                    } catch (e: java.io.SyncFailedException) {
+                        throw IOException("Writing to the stick failed", e)
+                    }
                 } finally {
                     try {
                         super.close()
