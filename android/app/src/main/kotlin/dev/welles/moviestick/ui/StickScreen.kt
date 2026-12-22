@@ -126,9 +126,10 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
 
     fun start(title: StickTitle, fromStart: Boolean) = context.startActivity(PlayerActivity.intent(context, title.id, fromStart))
 
-    // "Fortsetzen ab 0:42:10" / "Von vorn" for a started title, else it plays at once (spec 3.3).
+    // "Fortsetzen ab 0:42:10" / "Von vorn" for a started title, else it plays at once (spec 3.3). Not "from the
+    // start": before the progress is loaded, the player still finds a stored position itself.
     fun open(title: StickTitle) {
-        if (ProgressRules.inProgress(progress[title.id])) resume = title else start(title, fromStart = true)
+        if (ProgressRules.inProgress(progress[title.id])) resume = title else start(title, fromStart = false)
     }
 
     fun tile(title: StickTitle, label: String, image: String?, subtitle: String? = null) = Tile(
