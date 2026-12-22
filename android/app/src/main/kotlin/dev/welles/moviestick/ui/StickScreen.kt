@@ -52,6 +52,28 @@ import coil3.compose.AsyncImage
 import dev.welles.moviestick.data.stick.StickState
 import dev.welles.moviestick.data.stick.StickTitle
 import java.util.Locale
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.sp
+import dev.welles.moviestick.data.db.ProgressEntity
+import dev.welles.moviestick.data.progress.ProgressRules
+import dev.welles.moviestick.data.stick.StickContent
+import dev.welles.moviestick.ui.player.PlayerActivity
+import dev.welles.moviestick.ui.player.displayName
 
 /** What is on the stick (spec 3.3): movies, series, collections; works without network. */
 @Composable
@@ -63,7 +85,7 @@ fun StickScreen(app: AppViewModel, modifier: Modifier = Modifier) {
         StickState.Missing -> Message(modifier, "Stick einstecken")
         StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
         StickState.Unreadable -> Message(modifier, "Der Stick lässt sich nicht lesen")
-        is StickState.Ready -> StickContentScreen(stick, modifier)
+        is StickState.Ready -> StickContentScreen(app, stick, modifier)
     }
 }
 
@@ -92,11 +114,37 @@ fun Message(modifier: Modifier, text: String) {
 private enum class Section(val label: String) { Movies("Filme"), Series("Serien"), Collections("Sammlungen") }
 
 @Composable
-private fun StickContentScreen(stick: StickState.Ready, modifier: Modifier) {
+private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modifier: Modifier) {
     var section by rememberSaveable { mutableStateOf(Section.Movies) }
     var openSeries by rememberSaveable { mutableStateOf<String?>(null) }
     var openCollection by rememberSaveable { mutableStateOf<String?>(null) }
+    var resume by remember { mutableStateOf<StickTitle?>(null) }
+    var actions by remember { mutableStateOf<StickTitle?>(null) }
+    val progress by app.progress.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val content = stick.content
+
+    fun start(title: StickTitle, fromStart: Boolean) = context.startActivity(PlayerActivity.intent(context, title.id, fromStart))
+
+    // "Fortsetzen ab 0:42:10" / "Von vorn" for a started title, else it plays at once (spec 3.3).
+    fun open(title: StickTitle) {
+        if (ProgressRules.inProgress(progress[title.id])) resume = title else start(title, fromStart = true)
+    }
+
+    fun tile(title: StickTitle, label: String, image: String?, subtitle: String? = null) = Tile(
+        key = title.id,
+        title = label,
+        image = image,
+        subtitle = subtitle,
+        progress = progress[title.id]?.takeIf(ProgressRules::inProgress)?.let { p ->
+            (p.positionSeconds / title.item.item.runtimeSeconds.coerceAtLeast(1.0)).toFloat().coerceIn(0.02f, 1f)
+        },
+        watched = progress[title.id]?.played == true,
+        onLongClick = { actions = title },
+        onClick = { open(title) },
+    )
+
+    fun movieTile(movie: StickTitle) = tile(movie, movie.item.item.name, movie.posterUri, movie.item.item.year?.toString())
 
     BackHandler(openSeries != null || openCollection != null) {
         openSeries = null
@@ -111,11 +159,29 @@ private fun StickContentScreen(stick: StickState.Ready, modifier: Modifier) {
             openSeries != null -> {
                 val series = content.series.firstOrNull { it.info.jellyfinId == openSeries }
                 DetailHeader(series?.info?.name ?: "", onBack = { openSeries = null })
+                val episodes = content.episodes(openSeries!!)
+                val seasons = episodes.map { it.item.item.seasonNumber ?: 0 }.distinct()
+                // Series → seasons → episodes (spec 3.3); the season of the last watched episode first.
+                val latest = episodes.filter { progress[it.id] != null }.maxByOrNull { progress[it.id]!!.updatedAt }
+                var season by rememberSaveable(openSeries) {
+                    mutableStateOf(latest?.item?.item?.seasonNumber ?: seasons.firstOrNull() ?: 0)
+                }
+                if (seasons.size > 1) {
+                    PrimaryScrollableTabRow(selectedTabIndex = seasons.indexOf(season).coerceAtLeast(0), edgePadding = 16.dp) {
+                        seasons.forEach { number ->
+                            Tab(selected = season == number, onClick = { season = number }, text = { Text(seasonLabel(number), fontSize = 18.sp) })
+                        }
+                    }
+                }
                 PosterGrid(
-                    content.episodes(openSeries!!).map { episode ->
+                    episodes.filter { (it.item.item.seasonNumber ?: 0) == season || season !in seasons }.map { episode ->
                         val meta = episode.item.item
-                        val number = "S%02dE%02d".format(Locale.ROOT, meta.seasonNumber ?: 0, meta.episodeNumber ?: 0)
-                        Tile(episode.id, "$number · ${meta.name}", meta.seasonNumber?.let { series?.seasonPosters?.get(it) } ?: series?.posterUri) {}
+                        tile(
+                            episode,
+                            "${meta.episodeNumber ?: 0}. ${meta.name}",
+                            meta.seasonNumber?.let { series?.seasonPosters?.get(it) } ?: series?.posterUri,
+                            subtitle = episodeSubtitle(meta.runtimeSeconds, progress[episode.id]),
+                        )
                     },
                     wide = true,
                 )
@@ -124,9 +190,11 @@ private fun StickContentScreen(stick: StickState.Ready, modifier: Modifier) {
                 val collection = content.collections.firstOrNull { it.info.jellyfinId == openCollection }
                 DetailHeader(collection?.info?.name ?: "", onBack = { openCollection = null })
                 val ids = collection?.info?.movieIds.orEmpty()
-                PosterGrid(ids.mapNotNull { id -> content.movies.firstOrNull { it.id == id } }.map { movieTile(it) {} })
+                PosterGrid(ids.mapNotNull { id -> content.movies.firstOrNull { it.id == id } }.map(::movieTile))
             }
             else -> {
+                val continueWatching = remember(content, progress) { ProgressRules.continueWatching(content, progress) }
+                if (continueWatching.isNotEmpty()) ContinueRow(continueWatching, progress, content) { start(it, fromStart = false) }
                 SecondaryTabRow(selectedTabIndex = section.ordinal) {
                     Section.entries.forEach { entry ->
                         Tab(selected = section == entry, onClick = { section = entry }, text = { Text(entry.label) })
@@ -134,13 +202,18 @@ private fun StickContentScreen(stick: StickState.Ready, modifier: Modifier) {
                 }
                 when (section) {
                     Section.Movies -> if (content.movies.isEmpty()) Message(Modifier, empty ?: "Noch keine Filme auf dem Stick")
-                    else PosterGrid(content.movies.map { movieTile(it) {} })
+                    else PosterGrid(content.movies.map(::movieTile))
                     Section.Series -> if (content.series.isEmpty()) Message(Modifier, empty ?: "Noch keine Serien auf dem Stick")
                     else PosterGrid(content.series.map { s ->
-                        val count = content.episodes(s.info.jellyfinId).size
-                        Tile(s.info.jellyfinId, s.info.name, s.posterUri, subtitle = if (count == 1) "1 Folge" else "$count Folgen") {
-                            openSeries = s.info.jellyfinId
-                        }
+                        val episodes = content.episodes(s.info.jellyfinId)
+                        val count = episodes.size
+                        Tile(
+                            s.info.jellyfinId,
+                            s.info.name,
+                            s.posterUri,
+                            subtitle = if (count == 1) "1 Folge" else "$count Folgen",
+                            watched = episodes.isNotEmpty() && episodes.all { progress[it.id]?.played == true },
+                        ) { openSeries = s.info.jellyfinId }
                     })
                     Section.Collections -> if (content.collections.isEmpty()) Message(Modifier, empty ?: "Noch keine Sammlungen auf dem Stick")
                     else PosterGrid(content.collections.map { c ->
@@ -153,14 +226,122 @@ private fun StickContentScreen(stick: StickState.Ready, modifier: Modifier) {
             }
         }
     }
+
+    resume?.let { title ->
+        val position = progress[title.id]?.positionSeconds ?: 0
+        AlertDialog(
+            onDismissRequest = { resume = null },
+            title = { Text(displayName(title)) },
+            text = null,
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { resume = null; start(title, fromStart = false) }, modifier = Modifier.heightIn(min = 56.dp)) {
+                        Text("Fortsetzen ab ${clock(position)}", fontSize = 18.sp)
+                    }
+                    OutlinedButton(onClick = { resume = null; start(title, fromStart = true) }, modifier = Modifier.heightIn(min = 56.dp)) {
+                        Text("Von vorn", fontSize = 18.sp)
+                    }
+                }
+            },
+        )
+    }
+
+    actions?.let { title ->
+        val watched = progress[title.id]?.played == true && progress[title.id]?.positionSeconds == 0L
+        AlertDialog(
+            onDismissRequest = { actions = null },
+            title = { Text(displayName(title)) },
+            confirmButton = {
+                Button(onClick = { actions = null; app.mark(title.id, !watched) }, modifier = Modifier.heightIn(min = 56.dp)) {
+                    Text(if (watched) "Als ungesehen markieren" else "Als gesehen markieren", fontSize = 18.sp)
+                }
+            },
+            dismissButton = { TextButton(onClick = { actions = null }) { Text("Abbrechen", fontSize = 18.sp) } },
+        )
+    }
 }
 
-private fun movieTile(movie: StickTitle, onClick: () -> Unit) =
-    Tile(movie.id, movie.item.item.name, movie.posterUri, subtitle = movie.item.item.year?.toString(), onClick = onClick)
+private fun seasonLabel(number: Int) = if (number == 0) "Extras" else "Staffel $number"
 
-private data class Tile(val key: String, val title: String, val image: String?, val subtitle: String? = null, val onClick: () -> Unit)
+/** "45 min" or "noch 12 min" (spec 3.3: progress per episode). */
+private fun episodeSubtitle(runtimeSeconds: Double, progress: ProgressEntity?): String {
+    val total = (runtimeSeconds / 60).toLong()
+    if (ProgressRules.inProgress(progress)) {
+        val left = ((runtimeSeconds - progress!!.positionSeconds) / 60).toLong().coerceAtLeast(1)
+        return "noch $left min"
+    }
+    return if (total > 0) "$total min" else ""
+}
+
+/** "Weiterschauen" (spec 3.3): one tap goes on where it stopped. */
+@Composable
+private fun ContinueRow(titles: List<StickTitle>, progress: Map<String, ProgressEntity>, content: StickContent, onClick: (StickTitle) -> Unit) {
+    Text(
+        "Weiterschauen",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+    )
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        items(titles, key = { it.id }) { title ->
+            val meta = title.item.item
+            val series = meta.seriesId?.let { id -> content.series.firstOrNull { it.info.jellyfinId == id } }
+            val image = if (title.isEpisode) meta.seasonNumber?.let { series?.seasonPosters?.get(it) } ?: series?.posterUri else title.posterUri
+            val state = progress[title.id]
+            Column(Modifier.width(220.dp).clickable { onClick(title) }) {
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (image != null) AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Icon(
+                        Icons.Default.PlayCircle,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(56.dp).background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                    )
+                    if (ProgressRules.inProgress(state)) ProgressStrip(state!!.positionSeconds / meta.runtimeSeconds.coerceAtLeast(1.0), Modifier.align(Alignment.BottomCenter))
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(series?.info?.name ?: meta.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (title.isEpisode) displayName(title) else if (ProgressRules.inProgress(state)) "ab ${clock(state!!.positionSeconds)}" else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+@Composable
+private fun ProgressStrip(fraction: Double, modifier: Modifier = Modifier) {
+    LinearProgressIndicator(
+        progress = { fraction.toFloat().coerceIn(0.02f, 1f) },
+        modifier = modifier.fillMaxWidth().height(6.dp),
+        drawStopIndicator = {},
+        gapSize = 0.dp,
+    )
+}
+
+private data class Tile(
+    val key: String,
+    val title: String,
+    val image: String?,
+    val subtitle: String? = null,
+    /** How far it was watched, for a bar on the picture. */
+    val progress: Float? = null,
+    val watched: Boolean = false,
+    val onLongClick: (() -> Unit)? = null,
+    val onClick: () -> Unit,
+)
 
 /** Large poster tiles; as many columns as fit (two on a phone, more on a tablet). */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PosterGrid(tiles: List<Tile>, wide: Boolean = false) {
     LazyVerticalGrid(
@@ -170,7 +351,7 @@ private fun PosterGrid(tiles: List<Tile>, wide: Boolean = false) {
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         items(tiles, key = { it.key }) { tile ->
-            Column(Modifier.clickable(onClick = tile.onClick)) {
+            Column(Modifier.combinedClickable(onLongClick = tile.onLongClick, onClick = tile.onClick)) {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -184,10 +365,22 @@ private fun PosterGrid(tiles: List<Tile>, wide: Boolean = false) {
                     } else {
                         Text(tile.title, Modifier.padding(12.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
                     }
+                    if (tile.watched) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = "Gesehen",
+                            tint = Color.White,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(32.dp)
+                                .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                        )
+                    }
+                    tile.progress?.let { ProgressStrip(it.toDouble(), Modifier.align(Alignment.BottomCenter)) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(tile.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                tile.subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                tile.subtitle?.takeIf { it.isNotEmpty() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(24.dp)) }

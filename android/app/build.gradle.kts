@@ -80,6 +80,8 @@ dependencies {
     implementation(libs.coil.network)
     implementation(libs.tink.android)
     implementation(libs.work.runtime)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.mock)

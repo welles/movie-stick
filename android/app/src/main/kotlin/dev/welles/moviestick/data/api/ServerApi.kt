@@ -52,7 +52,7 @@ class ServerApi(
     private val connection: ServerConnection,
     /** The server ended the login sent with a request (its token): from any call, so the login screen comes. */
     private val loginEnded: (token: String) -> Unit = {},
-) : LoginBackend, DownloadApi {
+) : LoginBackend, DownloadApi, dev.welles.moviestick.data.progress.ProgressApi {
 
     /** True if this server answers within [timeoutMillis]: the device is at home (spec 6.1). Any answer is not
      *  enough: a captive portal or another device at the address must not count as home, as the token and the
@@ -158,6 +158,12 @@ class ServerApi(
     override suspend fun stickRemoved(itemIds: List<String>) {
         call<Unit> { http.post(url("/api/stick/removed")) { common(); json(RemovedRequest(itemIds)) } }
     }
+
+    override suspend fun syncProgress(items: List<ProgressEntry>): List<ProgressState> =
+        call { http.post(url("/api/progress")) { common(); json(ProgressSyncRequest(items)) } }
+
+    override suspend fun progress(itemIds: List<String>): List<ProgressState> =
+        call { http.get(url("/api/progress")) { common(); parameter("ids", itemIds.joinToString(",")) } }
 
     override suspend fun variantItem(variantId: String): StickItem =
         call { http.get(url("/api/variants/${segment(variantId)}/item")) { common() } }

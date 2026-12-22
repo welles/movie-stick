@@ -36,6 +36,10 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(context)
     val scheduler = DownloadScheduler(context)
     val downloads = DownloadRunner(api, session, stick, scheduler)
+    val progress = dev.welles.moviestick.data.progress.ProgressRepository(database.progress(), api)
+    val trackChoices = dev.welles.moviestick.data.progress.TrackChoices(context)
+    /** Progress sync requests: one runs at a time, and requests meanwhile make one more run afterwards. */
+    private val progressRequests = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
     init {
         // At home, logged in and with a stick: fetch the settings' choices and start the downloads (again). Keyed
@@ -54,6 +58,37 @@ class AppContainer(context: Context) {
                     if (stickId != null) scheduler.now()
                 }
         }
+    }
+
+    init {
+        // At home and logged in: progress goes to Jellyfin and comes back, also for titles new on the stick.
+        scope.launch {
+            combine(
+                home.place,
+                session.account,
+                stick.state.map { (it as? StickState.Ready)?.content?.titles?.map { t -> t.id }?.toSet() }.distinctUntilChanged(),
+            ) { place, account, ids -> Triple(place == Place.Home, account?.userId, ids) }
+                .distinctUntilChanged()
+                .collect { (atHome, userId, _) -> if (atHome && userId != null) syncProgress() }
+        }
+    }
+
+    init {
+        scope.launch {
+            for (request in progressRequests) {
+                val userId = session.account.value?.userId ?: continue
+                if (home.place.value != Place.Home) continue
+                // The place may be stale: the token only goes to this server.
+                if (!api.isReachable()) continue
+                val ids = (stick.state.value as? StickState.Ready)?.content?.titles?.map { it.id }.orEmpty()
+                progress.sync(userId, ids)
+            }
+        }
+    }
+
+    /** Syncs the progress if the app is at home (after playback, on coming home, new titles on the stick). */
+    fun syncProgress() {
+        progressRequests.trySend(Unit)
     }
 
     /** A logout still telling the old server; a new login waits for it, so the server does not delete the new one. */
