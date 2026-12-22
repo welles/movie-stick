@@ -6,6 +6,8 @@ import dev.welles.moviestick.data.api.ServerApi
 import dev.welles.moviestick.data.session.SessionStore
 import dev.welles.moviestick.data.stick.StickRepository
 import dev.welles.moviestick.data.stick.StickState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +48,19 @@ class DownloadRunner(
         cancelled += jobId
     }
 
+    /** The server did not take the cancel: the job is transferred again. */
+    fun cancelFailed(jobId: String) {
+        cancelled -= jobId
+    }
+
+    /** Whether a run would transfer anything: a ready job not failed or cancelled here, and no pause that only an
+     *  event ends (stick plugged in, space freed). */
+    fun wouldTransfer(jobs: List<JobInfo>): Boolean {
+        val status = _status.value
+        if (status.paused in setOf(FULL, INSERT, NOT_WRITABLE, UNREADABLE)) return false
+        return jobs.any { it.state == "ready" && it.id !in status.failed && it.id !in cancelled }
+    }
+
     /** "Erneut versuchen" for a transfer that failed here. */
     fun retry(jobId: String) {
         _status.update { it.copy(failed = it.failed - jobId) }
@@ -62,6 +77,8 @@ class DownloadRunner(
     }
 
     private suspend fun runLocked(foreground: suspend (Transfer) -> Unit) {
+        // In a process WorkManager just started, the stored login may not be read yet.
+        withContext(Dispatchers.IO) { session.load() }
         if (session.token == null) return
         if (!api.isReachable()) {
             pause(AWAY)
