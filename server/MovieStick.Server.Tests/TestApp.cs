@@ -10,6 +10,7 @@ namespace MovieStick.Server.Tests;
 public sealed class TestApp : WebApplicationFactory<Program>
 {
     public string CachePath => Path.Combine(root, "cache");
+    public string AndroidAppPath => Path.Combine(root, "android");
 
     private readonly string root = Path.Combine(Path.GetTempPath(), "movie-stick-tests", Guid.NewGuid().ToString("N"));
 
@@ -29,6 +30,7 @@ public sealed class TestApp : WebApplicationFactory<Program>
         builder.UseSetting("MovieStick:Cache:MaxGigabytes", CacheGigabytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
         builder.UseSetting("MovieStick:Transcode:HardwareAcceleration", "none");
         builder.UseSetting("MovieStick:Transcode:FfprobePath", FfprobePath);
+        builder.UseSetting("MovieStick:AndroidAppPath", AndroidAppPath);
         builder.ConfigureServices(services =>
             services.AddHttpClient<JellyfinClient>().ConfigurePrimaryHttpMessageHandler(() => Jellyfin));
     }

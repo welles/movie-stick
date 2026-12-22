@@ -13,6 +13,12 @@ public sealed class MovieStickOptions
     public AuthOptions Auth { get; set; } = new();
     public TranscodeOptions Transcode { get; set; } = new();
 
+    /// <summary>Folder with movie-stick.apk and version.json (default: android/ next to the server).</summary>
+    public string? AndroidAppPath { get; set; }
+
+    /// <summary>Apps below this version code are asked to update before they can use the server.</summary>
+    public int MinAppVersionCode { get; set; }
+
     public sealed class JellyfinOptions
     {
         /// <summary>Jellyfin as seen from the container (its port on the host).</summary>

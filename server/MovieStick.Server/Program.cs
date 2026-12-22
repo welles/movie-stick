@@ -42,6 +42,7 @@ builder.Services.AddHttpClient<JellyfinClient>(http =>
 });
 builder.Services.AddSingleton<QuickConnectRequests>();
 builder.Services.AddScoped<ImageCache>();
+builder.Services.AddSingleton<MovieStick.Server.App.AndroidApp>();
 builder.Services.AddSingleton<MediaProbe>();
 builder.Services.AddScoped<Transcoder>();
 builder.Services.AddScoped<CacheCleaner>();
@@ -82,6 +83,7 @@ app.UseRateLimiter();
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok", version = BuildInfo.Commit }));
 app.MapAuthEndpoints();
+MovieStick.Server.App.AppEndpoints.MapAppEndpoints(app);
 app.MapLibraryEndpoints();
 app.MapJobEndpoints();
 
