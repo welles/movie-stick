@@ -58,10 +58,15 @@ class DownloadRunner(
         }
 
     /** Server misses in a row. */
+    @Volatile
     private var misses = 0
 
     /** When the server last answered in this process (0: not yet). */
+    @Volatile
     private var lastSeen = 0L
+
+    /** Jobs that did not fit, with the free bytes then. */
+    private val tooBig = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Cancels a job: [cancelAtServer] tells the server; a transfer of it stops, and its part file goes, also when
      *  it is not being transferred now (interrupted earlier). If [cancelAtServer] fails, nothing changes. */
@@ -157,17 +162,27 @@ class DownloadRunner(
 
         val skip = mutableSetOf<String>()
         val corrupt = mutableSetOf<String>()
-        var full = false
+        // Titles that did not fit stay skipped while the free space has not grown (no attempt every poll).
+        val free = stick.freeBytes()
+        val stillFull = tooBig.filter { (_, freeThen) -> free != null && free <= freeThen }.keys
+        tooBig.keys.retainAll(stillFull)
+        skip += stillFull
+        var full = stillFull.isNotEmpty()
         while (true) {
-            val next = DownloadPlan.next(jobs, skip + _status.value.failed.keys + cancelled) ?: break
+            val excluded = skip + _status.value.failed.keys + cancelled
+            val next = DownloadPlan.next(jobs, excluded) ?: break
             val title = DownloadPlan.title(next)
-            val transfer = Transfer(next.id, title, 0, next.bytes, jobs.count { it.state == "ready" && it.id !in skip })
+            val transfer = Transfer(next.id, title, 0, next.bytes, jobs.count { it.state == "ready" && it.id !in excluded })
             _status.update { it.copy(transfer = transfer) }
             foreground(transfer)
             try {
                 downloader.download(
                     next, root, writer,
-                    onProgress = { done, total -> _status.update { it.copy(transfer = transfer.copy(done = done, total = total)) } },
+                    onProgress = { done, total ->
+                        // Bytes arrive: the server answers, so a Wi-Fi drop now is a gap, also in a long file.
+                        seen()
+                        _status.update { it.copy(transfer = transfer.copy(done = done, total = total)) }
+                    },
                     freeBytes = { stick.freeBytes() },
                     isCancelled = { next.id in cancelled },
                 )
@@ -181,13 +196,18 @@ class DownloadRunner(
                         return missed(1.minutes, keepWaiting)
                     }
                     // Gone from the cache meanwhile: the server makes it again.
-                    e.status == 404 || e.status == 409 -> skip += next.id
+                    e.status == 404 || e.status == 409 -> {
+                        skip += next.id
+                        continue
+                    }
                     else -> fail(next.id, e.message).also { skip += next.id }
                 }
             } catch (e: StickFullException) {
-                // A smaller file further down may still fit.
+                // A smaller file further down may still fit. Nothing was written: no new scan.
                 full = true
                 skip += next.id
+                stick.freeBytes()?.let { tooBig[next.id] = it }
+                continue
             } catch (e: DownloadCancelledException) {
                 skip += next.id
             } catch (e: DownloadCorruptException) {
@@ -246,6 +266,10 @@ class DownloadRunner(
 
     private suspend fun fetchJobs(): List<JobInfo> = api.jobs().also { jobs ->
         openJobs = jobs.any { it.isOpen }
+        seen()
+    }
+
+    private fun seen() {
         misses = 0
         lastSeen = clock()
     }

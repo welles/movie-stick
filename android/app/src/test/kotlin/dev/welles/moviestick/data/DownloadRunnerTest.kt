@@ -44,6 +44,8 @@ class DownloadRunnerTest {
         /** Errors for a variant's file, or for every attempt up to a count (corrupt). */
         val fileErrors = mutableMapOf<String, ApiException>()
         val corruptTimes = mutableMapOf<String, Int>()
+        /** Called for each chunk read (time passes); may throw (Wi-Fi drop). */
+        var onChunk: (Int) -> Unit = {}
         val confirmed = mutableListOf<String>()
 
         fun add(id: String, name: String, state: String = "ready", size: Int = 200_000) {
@@ -68,9 +70,11 @@ class DownloadRunnerTest {
                 bytes[bytes.size - 1] = (bytes[bytes.size - 1] + 1).toByte()
             }
             var position = 0
+            var chunks = 0
             return block(offset > 0) { buffer ->
                 if (position >= bytes.size) return@block -1
-                val n = minOf(buffer.size, bytes.size - position)
+                onChunk(++chunks)
+                val n = minOf(buffer.size, bytes.size - position, 16 * 1024)
                 bytes.copyInto(buffer, 0, position, position + n)
                 position += n
                 n
@@ -342,5 +346,44 @@ class DownloadRunnerTest {
         api.reachable = false
         assertEquals(RunResult.DONE, runner.run(keepWaiting = { true }))
         assertEquals(listOf(15.minutes), trigger.laters)
+    }
+
+    @Test
+    fun aWifiDropLateInALongTransferIsStillAGap() = runTest {
+        api.add("a", "Alpha", size = 8 * 1024 * 1024)
+        api.add("b", "Beta", state = "transcoding")
+        var dropped = false
+        api.onChunk = { chunk ->
+            // Every chunk takes a while: the file takes longer than the gap window.
+            now += 10_000
+            if (chunk == 300 && !dropped) {
+                dropped = true
+                throw ApiException("unreachable", "weg")
+            }
+        }
+        assertEquals(RunResult.WAITING, runner.run(keepWaiting = { true }))
+        assertTrue(trigger.laters.isEmpty())
+        // The next poll resumes and finishes it.
+        runner.run(keepWaiting = { true })
+        assertEquals(listOf("ja"), api.confirmed)
+    }
+
+    @Test
+    fun aTitleThatDoesNotFitLeavesNoFolderAndWaitsForSpace() = runTest {
+        api.add("a", "Alpha")
+        stick.free = 1_000
+        runner.run()
+        assertNull(stick.root.at("Filme/Alpha (2000)"))
+        api.fileErrors.clear()
+        // Still full: not tried again (no variant asked for).
+        api.fileErrors["va"] = ApiException("should_not_ask", "x", 500)
+        runner.run()
+        assertTrue(runner.status.value.failed.isEmpty())
+        assertEquals(DownloadRunner.FULL, runner.status.value.paused)
+        // Space freed: tried again.
+        api.fileErrors.clear()
+        stick.free = 100L * 1024 * 1024 * 1024
+        runner.run()
+        assertEquals(listOf("ja"), api.confirmed)
     }
 }
