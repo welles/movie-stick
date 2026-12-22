@@ -39,6 +39,8 @@ class DownloadRunner(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
+    /** A run is going on (it may create folders on the stick at any moment). */
+    val busy: Boolean get() = mutex.isLocked
     private val _status = MutableStateFlow(DownloadStatus())
     val status: StateFlow<DownloadStatus> = _status.asStateFlow()
     private val downloader = Downloader(api, session.deviceId)
