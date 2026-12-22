@@ -146,13 +146,16 @@ class AppUpdater(
             showConfirmation(pending)
             return
         }
-        if (s is UpdateState.Downloading || s is UpdateState.Ready) return
+        // A loaded one is checked too: the server may have a newer build meanwhile (it then is offered instead).
+        if (s is UpdateState.Downloading) return
         // Only right after the permission screen: days later an update must not install itself without a tap.
         val pendingVersion = UpdateRules.resumeVersion(prefs.getInt(KEY_AFTER_PERMISSION, 0), prefs.getLong(KEY_AFTER_PERMISSION_AT, 0), System.currentTimeMillis())
         if (pendingVersion == 0) prefs.edit { remove(KEY_AFTER_PERMISSION) }
         if (pendingVersion != 0) {
-            prefs.edit { remove(KEY_AFTER_PERMISSION) }
+            // Kept without the permission: this may be a home check finishing just after the tap, before the
+            // user even saw the settings screen; it expires by itself.
             if (canInstall()) {
+                prefs.edit { remove(KEY_AFTER_PERMISSION) }
                 if (s is UpdateState.NeedsPermission && s.release.versionCode == pendingVersion) return install()
                 // New process (Android restarts the app when the permission changes): on once the release is known.
                 resumeVersion = pendingVersion
@@ -192,6 +195,8 @@ class AppUpdater(
         }
         prefs.edit { remove(KEY_AFTER_PERMISSION) }
         launch {
+            // Something visible at once: the check below may take a while (away, it times out).
+            _state.value = UpdateState.Downloading(release, null)
             // The offer may be old (server updated since, app kept open): the APK there now is checked against what
             // the server says now. Not reachable: tried with the known one, which fails or works by itself.
             val current = try {

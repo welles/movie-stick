@@ -232,7 +232,10 @@ class StickRepository(
             if (deleted.isEmpty()) scanSafely()
             // Read again: what is off the stick now (also titles whose files were already gone). Else what this did.
             val current = now ?: (_state.value as? StickState.Ready)?.takeIf { !it.refreshing && lastRead > 0 }?.content?.titles?.map { it.id }?.toSet()
-            StickEraser.offStick(ids, current, firstTitles, deleted.size)
+            // Another stick meanwhile (changed or swapped): titles of the old one are not on it, which says nothing.
+            val shownStick = (_state.value as? StickState.Ready)?.content?.stickId
+            if (shownStick != null && shownStick != first.content.stickId) deleted.size
+            else StickEraser.offStick(ids, current, firstTitles, deleted.size)
         }
     }
 
