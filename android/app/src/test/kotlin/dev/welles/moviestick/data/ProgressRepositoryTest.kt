@@ -107,7 +107,8 @@ class ProgressRepositoryTest {
         repository.sync("u", listOf(a))
         val stored = store.get("u", a)!!
         assertEquals(600, stored.positionSeconds)
-        assertFalse(stored.dirty)
+        // Sent again later: once the account may see the title, Jellyfin gets it.
+        assertTrue(stored.dirty)
     }
 
     @Test

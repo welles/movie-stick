@@ -181,6 +181,8 @@ class Playback(context: Context, private val container: AppContainer, private va
     fun seekTo(millis: Long) {
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
         val target = ProgressRules.seekTarget(millis, player.currentPosition, duration)
+        // Forward at the end (also under the countdown): nothing to move to.
+        if (millis > player.currentPosition && target <= player.currentPosition) return
         noteSeek(target)
         // Watching the end again: the next episode does not cut it off.
         cancelCountdown()

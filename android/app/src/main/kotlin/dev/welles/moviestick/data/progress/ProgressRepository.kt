@@ -72,8 +72,10 @@ class ProgressRepository(
                         val current = store.get(accountId, entry.itemId)
                         // Changed during the call: the newer state goes with the next sync.
                         if (current == null || current.revision != entry.revision) continue
-                        // No answer for it: the account does not see the title; it keeps its state here.
-                        store.put(states[entry.itemId]?.let { ProgressRules.adopted(current, it, accountId) } ?: current.copy(dirty = false))
+                        // No answer for it: the account does not see the title (yet). It keeps its state and stays to be
+                        // sent, so Jellyfin gets it once the account may see the title.
+                        val state = states[entry.itemId] ?: continue
+                        store.put(ProgressRules.adopted(current, state, accountId))
                     }
                 }
                 sent += chunk.map { it.itemId }
