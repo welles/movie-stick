@@ -24,16 +24,27 @@ data class Account(val userId: String, val userName: String)
  *  installation's state by it. */
 class SessionStore(context: Context) : ServerConnection {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
     private val aead: Aead by lazy {
         AeadConfig.register()
-        AndroidKeysetManager.Builder()
-            .withSharedPref(context, "keyset", "session_keys")
-            .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
-            .withMasterKeyUri("android-keystore://movie_stick_session")
-            .build()
-            .keysetHandle
-            .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+        try {
+            buildAead()
+        } catch (e: Exception) {
+            // The keyset cannot be opened (master key lost or invalidated, e.g. after an OS update or Keystore reset):
+            // the login it protected is gone anyway. Start over with a new keyset, so logging in works again.
+            appContext.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+            prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).commit()
+            buildAead()
+        }
     }
+
+    private fun buildAead(): Aead = AndroidKeysetManager.Builder()
+        .withSharedPref(appContext, "keyset", KEYSET_PREFS)
+        .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
+        .withMasterKeyUri("android-keystore://movie_stick_session")
+        .build()
+        .keysetHandle
+        .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
 
     val deviceId: String = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
         prefs.edit().putString(KEY_DEVICE_ID, it).apply()
@@ -128,6 +139,7 @@ class SessionStore(context: Context) : ServerConnection {
     private fun decrypt(value: String): String? = (decryptResult(value) as? Decrypted.Ok)?.value
 
     private companion object {
+        const val KEYSET_PREFS = "session_keys"
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_SERVER = "server_url"
         const val KEY_TOKEN = "token"

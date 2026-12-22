@@ -37,8 +37,9 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             try {
                 val session = container.session
+                val server = session.baseUrl
                 val result = container.api.login(LoginRequest(session.deviceId, session.deviceName, username.trim(), password))
-                done(result.token, result.user)
+                done(result.token, result.user, server)
             } catch (e: ApiException) {
                 _state.value = State.Failed(e.message)
             }
@@ -51,23 +52,25 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         polling = viewModelScope.launch {
             try {
                 val session = container.session
+                val server = session.baseUrl
                 val start = container.api.startQuickConnect(QuickConnectStartRequest(session.deviceId, session.deviceName))
                 _state.value = State.QuickConnect(start.code)
                 // As long as the server keeps the code (10 min), not forever if it stays unreachable.
                 val until = System.currentTimeMillis() + 10 * 60_000
-                while (System.currentTimeMillis() < until) {
+                while (System.currentTimeMillis() < until && session.baseUrl == server) {
                     delay(2_000)
                     val state = try {
                         container.api.quickConnectState(start.id)
                     } catch (e: ApiException) {
-                        // A short hiccup (Wi-Fi) does not end the wait; the code stays valid on the server.
-                        if (e.code == "unreachable") continue else throw e
+                        // A short hiccup (Wi-Fi, Jellyfin answering 5xx) does not end the wait: the server keeps the request
+                        // (also a confirmed one) for the next poll.
+                        if (e.code == "unreachable" || (e.status ?: 0) >= 500) continue else throw e
                     }
                     when (state.status) {
                         "authenticated" -> {
                             val token = state.token ?: throw ApiException("bad_response", "Die Antwort des Servers ist unverständlich.")
                             val user = state.user ?: throw ApiException("bad_response", "Die Antwort des Servers ist unverständlich.")
-                            return@launch done(token, user)
+                            return@launch done(token, user, server)
                         }
                         "expired" -> return@launch run { _state.value = State.QuickConnectExpired }
                     }
@@ -92,7 +95,12 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         if (_state.value !is State.QuickConnect && _state.value != State.Busy) _state.value = State.Idle
     }
 
-    private fun done(token: String, user: UserInfo) {
+    /** [server] is the address the login was made at: a token from there is never kept for another address. */
+    private fun done(token: String, user: UserInfo, server: String) {
+        if (container.session.baseUrl != server) {
+            _state.value = State.Failed("Die Server-Adresse wurde geändert. Bitte erneut anmelden.")
+            return
+        }
         try {
             container.session.saveLogin(token, Account(user.id, user.name))
         } catch (e: Exception) {
