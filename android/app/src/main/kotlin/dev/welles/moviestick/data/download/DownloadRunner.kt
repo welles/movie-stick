@@ -36,6 +36,7 @@ class DownloadRunner(
     private val session: DownloadSession,
     private val stick: DownloadStick,
     private val scheduler: DownloadTrigger,
+    private val placements: Placements,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
@@ -123,7 +124,7 @@ class DownloadRunner(
             if (openJobs) scheduler.later(15.minutes)
             return RunResult.DONE
         }
-        stick.scan()
+        val fresh = stick.scan()
         val ready = when (val state = stick.state.value) {
             is StickState.Ready -> state
             StickState.NotWritable -> return done(NOT_WRITABLE)
@@ -132,7 +133,8 @@ class DownloadRunner(
             else -> return done(INSERT)
         }
         var jobs = jobsOrLater() ?: return RunResult.DONE
-        report(jobs, ready)
+        // Only fresh content tells what is missing; the last known one may lack newer titles.
+        if (fresh) report(jobs, ready)
         clean(jobs, ready)
 
         val (root, writer) = try {
@@ -158,6 +160,7 @@ class DownloadRunner(
                     freeBytes = { stick.freeBytes() },
                     isCancelled = { next.id in cancelled },
                 )
+                placements.put(next.id, ready.content.stickId)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -202,10 +205,9 @@ class DownloadRunner(
         }
         pause(if (full) FULL else null)
         if (jobs.none { it.state == "queued" || it.state == "transcoding" }) return RunResult.DONE
-        // Files still being made: look again soon. A caller polling itself gets a later run only as a fallback, in
-        // case it is stopped; each of its runs pushes that one further out.
+        // Files still being made: look again soon. A caller polling itself needs no later run: WorkManager runs a
+        // stopped worker again by itself (and a later run replacing the running worker would stop it).
         return if (keepWaiting()) {
-            scheduler.later(WAIT_FALLBACK)
             RunResult.WAITING
         } else {
             scheduler.later(30.seconds)
@@ -226,7 +228,10 @@ class DownloadRunner(
     }
 
     private suspend fun report(jobs: List<JobInfo>, ready: StickState.Ready) {
-        val removed = DownloadPlan.removedItems(jobs, ready.content).takeIf { it.isNotEmpty() } ?: return
+        placements.retain(jobs.map { it.id }.toSet())
+        // Only what this device put onto this stick: another stick's titles are not missing.
+        val here = jobs.filter { placements.stickOf(it.id) == ready.content.stickId }
+        val removed = DownloadPlan.removedItems(here, ready.content).takeIf { it.isNotEmpty() } ?: return
         try {
             api.stickRemoved(removed)
         } catch (e: ApiException) {
@@ -261,6 +266,5 @@ class DownloadRunner(
         const val FULL = "Auf dem Stick ist nicht genug Platz"
         /** How long a pause that only an event ends keeps the job list from starting runs. */
         const val BLOCKING_PAUSE = 5 * 60 * 1000L
-        val WAIT_FALLBACK = 2.minutes
     }
 }

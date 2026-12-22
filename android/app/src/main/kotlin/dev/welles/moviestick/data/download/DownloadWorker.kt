@@ -25,8 +25,8 @@ import kotlinx.coroutines.launch
  *  started in the background tries too, and without the service transfers within that limit and resumes later. */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = coroutineScope {
-        // Another worker waits in the foreground and runs again soon itself (this is its fallback, or a run for a
-        // new choice): nothing to do here.
+        // Another worker waits in the foreground and runs again soon itself (this is a run for a new choice or a
+        // later run): nothing to do here.
         if (waiting.get()) return@coroutineScope Result.success()
         val runner = (applicationContext as MovieStickApp).container.downloads
         var showing = false
