@@ -29,6 +29,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Always landscape and full screen (spec 6.2); size changes do not restart playback. -->
+        <activity
+            android:name=".ui.player.PlayerActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:theme="@style/Theme.MovieStick" />
+
         <!-- WorkManager's service for the download worker, as a data transfer. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

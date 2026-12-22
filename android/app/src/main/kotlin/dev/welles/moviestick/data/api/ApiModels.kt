@@ -152,3 +152,26 @@ data class JobInfo(
 
 @Serializable
 data class RemovedRequest(val itemIds: List<String>)
+
+/** A title's state for `POST /api/progress`; [updatedAt] is ISO 8601 with milliseconds. */
+@Serializable
+data class ProgressEntry(
+    val itemId: String,
+    val positionSeconds: Long,
+    val played: Boolean,
+    val updatedAt: String,
+    val markedUnwatched: Boolean = false,
+)
+
+@Serializable
+data class ProgressSyncRequest(val items: List<ProgressEntry>)
+
+/** The state that holds now; source "app", "jellyfin" or "same". [updatedAt] is null if Jellyfin has no date. */
+@Serializable
+data class ProgressState(
+    val itemId: String,
+    val positionSeconds: Long = 0,
+    val played: Boolean = false,
+    val updatedAt: String? = null,
+    val source: String = "",
+)

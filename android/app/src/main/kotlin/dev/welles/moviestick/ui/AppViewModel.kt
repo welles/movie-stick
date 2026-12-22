@@ -11,6 +11,10 @@ import dev.welles.moviestick.data.session.Account
 import dev.welles.moviestick.data.home.Place
 import dev.welles.moviestick.data.stick.StickState
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import dev.welles.moviestick.data.db.ProgressEntity
 import kotlinx.coroutines.launch
 
 /** What the whole app shows: login, at home or away, the stick. */
@@ -35,6 +39,21 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun stickChosen(uri: Uri) = container.stick.choose(uri)
     fun refreshStick() = container.stick.refresh()
     fun checkHome() = container.home.check()
+
+    /** Position and "watched" of the logged-in account (spec 3.5), by title. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val progress: StateFlow<Map<String, ProgressEntity>> = container.session.account
+        .flatMapLatest { container.progress.observe(it?.userId ?: "") }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** "Als gesehen/ungesehen markieren"; synced right away at home. */
+    fun mark(itemId: String, watched: Boolean) {
+        val accountId = container.session.account.value?.userId ?: ""
+        container.scope.launch {
+            container.progress.mark(accountId, itemId, watched)
+            container.syncProgress()
+        }
+    }
 
     /** A different server: the login belongs to the old one, so it ends there (best effort) and here before the
      *  address changes; the device token never goes to the new address. */
