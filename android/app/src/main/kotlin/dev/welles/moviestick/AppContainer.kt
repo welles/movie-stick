@@ -49,7 +49,8 @@ class AppContainer(context: Context) {
                 .distinctUntilChanged()
                 .collect { (atHome, userId, stickId) ->
                     if (!atHome || userId == null) return@collect
-                    launch { runCatching { settings.saveMeta(api.meta()) } }
+                    // The place may be stale (it stays Home in the background): the token only goes to this server.
+                    launch { runCatching { if (api.isReachable()) settings.saveMeta(api.meta()) } }
                     if (stickId != null) scheduler.now()
                 }
         }

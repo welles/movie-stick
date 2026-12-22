@@ -1,9 +1,7 @@
 package dev.welles.moviestick.data.download
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import kotlin.time.Duration
@@ -28,8 +26,9 @@ class DownloadScheduler(context: Context) : DownloadTrigger {
         work.enqueueUniqueWork(LATER, ExistingWorkPolicy.REPLACE, request(delay))
     }
 
+    // No network constraint: CONNECTED needs a network with validated internet, and the home server is reachable
+    // without (internet down, LAN only). The run checks the server itself and comes back later.
     private fun request(delay: Duration) = OneTimeWorkRequestBuilder<DownloadWorker>()
-        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
         .setInitialDelay(delay.toJavaDuration())
         .build()
 
