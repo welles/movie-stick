@@ -16,12 +16,13 @@ namespace MovieStick.Server.Data.Migrations
                 columns: table => new
                 {
                     JellyfinUserId = table.Column<string>(type: "TEXT", nullable: false),
+                    DeviceId = table.Column<string>(type: "TEXT", nullable: false),
                     ItemId = table.Column<string>(type: "TEXT", nullable: false),
                     UpdatedAt = table.Column<DateTimeOffset>(type: "TEXT", nullable: false)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_synced_progress", x => new { x.JellyfinUserId, x.ItemId });
+                    table.PrimaryKey("PK_synced_progress", x => new { x.JellyfinUserId, x.DeviceId, x.ItemId });
                 });
         }
 

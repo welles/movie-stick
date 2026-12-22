@@ -99,9 +99,12 @@ public class ProgressTests
     {
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
-        var future = DateTimeOffset.UtcNow.AddDays(3);
-        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = future });
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = DateTimeOffset.UtcNow.AddHours(12) });
         Assert.True(result.Single()!["updatedAt"]!.GetValue<DateTimeOffset>() <= DateTimeOffset.UtcNow);
+
+        // More than a day ahead: refused, so a wrong clock cannot set a mark far in the future.
+        var farAhead = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = DateTimeOffset.UtcNow.AddDays(3) } } });
+        Assert.Equal(HttpStatusCode.BadRequest, farAhead.StatusCode);
 
         var missingTime = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false } } });
         Assert.Equal(HttpStatusCode.BadRequest, missingTime.StatusCode);
@@ -114,8 +117,8 @@ public class ProgressTests
     {
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
-        // The tablet's clock is three days ahead.
-        var ahead = new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = DateTimeOffset.UtcNow.AddDays(3) };
+        // The tablet's clock is twelve hours ahead.
+        var ahead = new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = DateTimeOffset.UtcNow.AddHours(12) };
         await SyncAsync(client, ahead);
 
         // Then someone watches on at home on the TV.

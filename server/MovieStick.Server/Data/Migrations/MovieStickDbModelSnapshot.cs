@@ -117,13 +117,16 @@ namespace MovieStick.Server.Data.Migrations
                     b.Property<string>("JellyfinUserId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DeviceId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ItemId")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("TEXT");
 
-                    b.HasKey("JellyfinUserId", "ItemId");
+                    b.HasKey("JellyfinUserId", "DeviceId", "ItemId");
 
                     b.ToTable("synced_progress", (string)null);
                 });
