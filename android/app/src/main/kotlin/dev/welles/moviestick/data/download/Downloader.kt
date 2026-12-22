@@ -9,6 +9,7 @@ import dev.welles.moviestick.data.stick.StickItem
 import dev.welles.moviestick.data.stick.StickNode
 import dev.welles.moviestick.data.stick.StickWriter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
@@ -91,7 +92,14 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                 break
             }
 
-            val part = transfer(variantId, item, place, writer, onProgress, freeBytes, isCancelled)
+            val part = try {
+                transfer(variantId, item, place, writer, onProgress, freeBytes, isCancelled)
+            } catch (e: StickFullException) {
+                // No empty folders left of a title that did not fit.
+                removeIfEmpty(place.folder, writer)
+                place.series?.let { removeIfEmpty(it, writer) }
+                throw e
+            }
             // Cancelled while it was checked: it does not go on the stick.
             if (isCancelled()) {
                 writer.delete(part)
@@ -101,6 +109,10 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             writer.rename(part, place.videoName)
             finish(job, item, place, root, writer, onStored)
         }
+
+    private fun removeIfEmpty(folder: StickNode, writer: StickWriter) {
+        if (folder.children().isEmpty()) writer.delete(folder)
+    }
 
     private suspend fun finish(job: JobInfo, item: StickItem, place: Place, root: StickNode, writer: StickWriter, onStored: () -> Unit) {
         writer.writeText(place.folder, place.metadataName, json.encodeToString(StickItem.serializer(), item))
@@ -127,18 +139,31 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         for ((folder, videoName) in places.distinct()) folder.child(StickIndexer.partName(videoName, deviceId))?.let { writer.delete(it) }
     }
 
-    private fun sha256(writer: StickWriter, node: StickNode): String {
+    private suspend fun sha256(writer: StickWriter, node: StickNode): String {
         val digest = MessageDigest.getInstance("SHA-256")
+        hashInto(writer, node, digest) { false }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Reads [node] into [digest]; its length. Minutes for a big file on a slow stick: a stop of the worker or a
+     *  cancel ([isCancelled], then [DownloadCancelledException]) ends it. */
+    private suspend fun hashInto(writer: StickWriter, node: StickNode, digest: MessageDigest, isCancelled: () -> Boolean): Long =
         writer.openRead(node).use { input ->
             val buffer = ByteArray(BUFFER)
+            var total = 0L
+            var reads = 0
             while (true) {
+                if (++reads % 16 == 0) {
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                    if (isCancelled()) throw DownloadCancelledException()
+                }
                 val n = input.read(buffer)
                 if (n < 0) break
                 digest.update(buffer, 0, n)
+                total += n
             }
+            total
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
 
     /** Downloads into the part file (resuming it) and checks it; the complete, checked part file. */
     private suspend fun transfer(
@@ -161,16 +186,11 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         var offset = 0L
         if (part != null) {
             // Its bytes are hashed again: they are what is on the stick, whatever happened before.
-            offset = writer.openRead(part).use { input ->
-                val buffer = ByteArray(BUFFER)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    digest.update(buffer, 0, n)
-                    total += n
-                }
-                total
+            offset = try {
+                hashInto(writer, part, digest, isCancelled)
+            } catch (e: DownloadCancelledException) {
+                writer.delete(part)
+                throw e
             }
             if (offset > item.sizeBytes) {
                 writer.delete(part)
