@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 /** Login with the Jellyfin account (spec 3.1, 4.1): password or Quick Connect. */
 class LoginViewModel(private val container: AppContainer) : ViewModel() {
@@ -26,6 +28,10 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         data object QuickConnectExpired : State
     }
 
+    /** Kept here, not in the screen: survives the screen leaving and coming back (app in the background, a home
+     *  check that failed once). The password is not kept. */
+    var username by androidx.compose.runtime.mutableStateOf("")
+
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
     private var polling: Job? = null
@@ -36,6 +42,7 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = State.Busy
         viewModelScope.launch {
             try {
+                container.pendingLogout?.join()
                 val session = container.session
                 val server = session.baseUrl
                 val result = container.api.login(LoginRequest(session.deviceId, session.deviceName, username.trim(), password))
@@ -51,6 +58,7 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = State.Busy
         polling = viewModelScope.launch {
             try {
+                container.pendingLogout?.join()
                 val session = container.session
                 val server = session.baseUrl
                 val start = container.api.startQuickConnect(QuickConnectStartRequest(session.deviceId, session.deviceName))

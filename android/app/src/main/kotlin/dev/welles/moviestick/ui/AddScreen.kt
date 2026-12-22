@@ -16,8 +16,9 @@ fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean, modifier: Modi
         // A Quick Connect wait stays on screen also if one home check fails meanwhile.
         !loggedIn && login is LoginViewModel.State.QuickConnect -> LoginScreen(modifier)
         place == Place.Away -> Message(modifier, "Nur zu Hause")
-        place == Place.Unknown -> Message(modifier, "")
+        // Not yet known whether at home (just back in the foreground): the login form stays, so nothing typed is lost.
         !loggedIn -> LoginScreen(modifier)
+        place == Place.Unknown -> Message(modifier, "")
         stick == StickState.NotChosen -> ChooseStick(app, modifier)
         stick == StickState.Missing -> Message(modifier, "Stick einstecken")
         stick == StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")

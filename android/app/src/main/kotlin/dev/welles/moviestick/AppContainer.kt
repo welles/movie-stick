@@ -23,4 +23,8 @@ class AppContainer(context: Context) {
         .setDriver(BundledSQLiteDriver())
         .build()
     val stick = StickRepository(context, database.stickIndex(), scope)
+
+    /** A logout still telling the old server; a new login waits for it, so the server does not delete the new one. */
+    @Volatile
+    var pendingLogout: kotlinx.coroutines.Job? = null
 }

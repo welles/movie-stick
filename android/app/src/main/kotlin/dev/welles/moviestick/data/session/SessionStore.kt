@@ -30,12 +30,18 @@ class SessionStore(context: Context) : ServerConnection {
         try {
             buildAead()
         } catch (e: Exception) {
-            // The keyset cannot be opened (master key lost or invalidated, e.g. after an OS update or Keystore reset):
-            // the login it protected is gone anyway. Start over with a new keyset, so logging in works again.
+            // Only a key that is gone for good (lost or invalidated master key, e.g. after an OS update or Keystore
+            // reset: the keyset no longer decrypts) wipes it; the login it protected is gone anyway, and a new keyset
+            // lets logging in work again. A passing Keystore failure (busy after boot) erases nothing.
+            if (!isPermanentKeyFailure(e)) throw e
             appContext.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
             prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).commit()
             buildAead()
         }
+    }
+
+    private fun isPermanentKeyFailure(e: Throwable): Boolean = generateSequence(e) { it.cause }.any {
+        it is java.security.GeneralSecurityException || it.javaClass.simpleName == "InvalidProtocolBufferException"
     }
 
     private fun buildAead(): Aead = AndroidKeysetManager.Builder()

@@ -47,7 +47,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val token = session.token ?: return session.clearLogin()
         val server = session.baseUrl
         session.clearLogin()
-        container.scope.launch { container.api.logoutAt(server, token) }
+        container.pendingLogout = container.scope.launch { container.api.logoutAt(server, token) }
     }
 
     /** The server no longer knows the device (removed in Jellyfin): log in again. Only the login that was checked is
