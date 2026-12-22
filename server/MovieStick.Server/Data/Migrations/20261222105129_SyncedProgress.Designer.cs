@@ -11,7 +11,7 @@ using MovieStick.Server.Data;
 namespace MovieStick.Server.Data.Migrations
 {
     [DbContext(typeof(MovieStickDb))]
-    [Migration("20261222104633_SyncedProgress")]
+    [Migration("20261222105129_SyncedProgress")]
     partial class SyncedProgress
     {
         /// <inheritdoc />
@@ -124,6 +124,9 @@ namespace MovieStick.Server.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ItemId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("SentAt")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset>("UpdatedAt")

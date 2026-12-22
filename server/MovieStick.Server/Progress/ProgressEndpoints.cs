@@ -18,8 +18,9 @@ internal static class ProgressEndpoints
     /// in the future.</summary>
     public static readonly TimeSpan MaxClockAhead = TimeSpan.FromDays(1);
 
-    /// <summary>One sync at a time: two at once (two devices, a retry) would both add the same mark.</summary>
-    private static readonly SemaphoreSlim SyncLock = new(1, 1);
+    /// <summary>One sync per device at a time: two at once (a retry) would both add the same mark. Other devices are
+    /// not held up.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> SyncLocks = new();
 
     /// <summary>The app's state of a title; <c>UpdatedAt</c> is when it last changed on the device.</summary>
     public sealed record ProgressEntry(string ItemId, long PositionSeconds, bool Played, DateTimeOffset UpdatedAt);
@@ -53,7 +54,8 @@ internal static class ProgressEndpoints
             var now = time.GetUtcNow();
             if (body.Items.Any(i => i.UpdatedAt > now + MaxClockAhead))
                 return Results.BadRequest(new ApiError("clock_ahead", "Die Uhr des Geräts geht vor. Bitte Datum und Uhrzeit prüfen."));
-            await SyncLock.WaitAsync(ct);
+            var syncLock = SyncLocks.GetOrAdd(device.Device.Id, _ => new SemaphoreSlim(1, 1));
+            await syncLock.WaitAsync(ct);
             try
             {
                 // The last change per title, if the app sends one twice.
@@ -72,22 +74,20 @@ internal static class ProgressEndpoints
                     if (!current.TryGetValue(entry.ItemId, out var item)) continue;
                     var data = item.UserData;
                     var jellyfinTime = data?.LastPlayedDate;
-                    // News from the app only if newer than what it sent before (else Jellyfin's state holds, also when
-                    // Jellyfin cleared its date, e.g. "mark as unwatched"), and newer than Jellyfin's last playback.
-                    // "News" is decided on the device's own time (as stored); against Jellyfin and in Jellyfin it counts as at
-                    // most now, so a clock that runs ahead does not win against everything that happens until then.
-                    var known = synced.GetValueOrDefault(entry.ItemId);
-                    var appHasNews = known is null || entry.UpdatedAt > known.UpdatedAt;
-                    if (known is null)
-                        db.SyncedProgress.Add(new SyncedProgress { JellyfinUserId = device.UserId, DeviceId = device.Device.Id, ItemId = entry.ItemId, UpdatedAt = entry.UpdatedAt });
-                    else if (appHasNews)
-                        known.UpdatedAt = entry.UpdatedAt;
+                    // Against Jellyfin and in Jellyfin a time counts as at most now: a clock that runs ahead does not win
+                    // against everything that happens until then.
                     var effective = entry.UpdatedAt > now ? now : entry.UpdatedAt;
+                    // News from the app only if it is not the state it sent before (same device time) and newer than the
+                    // mark; else Jellyfin's state holds, also when Jellyfin cleared its date ("mark as unwatched").
+                    var known = synced.GetValueOrDefault(entry.ItemId);
+                    var appHasNews = known is null || (entry.UpdatedAt != known.SentAt && effective > known.UpdatedAt);
                     // Watched means "from the start next time", as in Jellyfin.
                     var position = entry.Played ? 0 : entry.PositionSeconds;
 
                     if (!appHasNews || (jellyfinTime is not null && jellyfinTime >= effective))
                     {
+                        if (appHasNews) Remember(entry, effective);
+                        await db.SaveChangesAsync(ct);
                         data ??= new UserItemData(false, 0, null);
                         var same = data!.Played == entry.Played && TicksToSeconds(data.PlaybackPositionTicks) == position;
                         result.Add(FromJellyfin(item, same ? "same" : "jellyfin"));
@@ -95,14 +95,35 @@ internal static class ProgressEndpoints
                     }
                     await jellyfin.UpdateUserDataAsync(device.Jellyfin, device.UserId, entry.ItemId,
                         position * TimeSpan.TicksPerSecond, entry.Played, effective, ct);
+                    // Saved per title right after Jellyfin took it: a later failure does not lose the marks of the earlier ones.
+                    Remember(entry, effective);
+                    await db.SaveChangesAsync(CancellationToken.None);
                     result.Add(new ProgressState(entry.ItemId, position, entry.Played, effective, "app"));
                 }
-                await db.SaveChangesAsync(ct);
+
+                void Remember(ProgressEntry entry, DateTimeOffset effective)
+                {
+                    if (synced.GetValueOrDefault(entry.ItemId) is { } mark)
+                    {
+                        mark.UpdatedAt = effective;
+                        mark.SentAt = entry.UpdatedAt;
+                    }
+                    else
+                    {
+                        mark = new SyncedProgress
+                        {
+                            JellyfinUserId = device.UserId, DeviceId = device.Device.Id, ItemId = entry.ItemId,
+                            UpdatedAt = effective, SentAt = entry.UpdatedAt,
+                        };
+                        db.SyncedProgress.Add(mark);
+                        synced[entry.ItemId] = mark;
+                    }
+                }
                 return Results.Ok(result);
             }
             finally
             {
-                SyncLock.Release();
+                syncLock.Release();
             }
         });
     }
