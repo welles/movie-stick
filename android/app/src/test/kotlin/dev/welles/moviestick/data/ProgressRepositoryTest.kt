@@ -145,6 +145,17 @@ class ProgressRepositoryTest {
     }
 
     @Test
+    fun anotherLoginStopsTheSync() = runTest {
+        repository.watched("u", a, 600, 6000)
+        var current = true
+        api.during = { current = false }
+        assertFalse(repository.sync("u", listOf(a, b)) { current })
+        // The answer came for the old login: not stored, and nothing more asked.
+        assertTrue(store.get("u", a)!!.dirty)
+        assertTrue(api.asked.isEmpty())
+    }
+
+    @Test
     fun progressIsPerAccount() = runTest {
         repository.watched("u", a, 600, 6000)
         repository.sync("other", listOf(a))

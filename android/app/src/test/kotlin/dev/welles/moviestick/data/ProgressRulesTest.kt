@@ -139,6 +139,13 @@ class ProgressRulesTest {
     }
 
     @Test
+    fun anEpisodeMarkedUnwatchedDoesNotHideTheSeries() {
+        val content = StickContent("stick", titles = listOf(episode("e1", 1, 1), episode("e2", 1, 2), episode("e3", 1, 3)))
+        val progress = mapOf(progress("e2", 900, false, 10), progress("e3", 0, false, 20))
+        assertEquals(listOf("e2"), ProgressRules.continueWatching(content, progress).map { it.id })
+    }
+
+    @Test
     fun theNextEpisodeCrossesSeasons() {
         val content = StickContent("stick", titles = listOf(episode("e3", 2, 1), episode("e1", 1, 1), episode("e2", 1, 2)))
         assertEquals("e3", ProgressRules.nextEpisode(content, content.titles[2])?.id)

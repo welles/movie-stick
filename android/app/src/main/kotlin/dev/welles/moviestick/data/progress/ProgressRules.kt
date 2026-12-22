@@ -97,8 +97,10 @@ object ProgressRules {
         }
         content.titles.mapNotNull { it.item.item.seriesId }.distinct().forEach { seriesId ->
             val episodes = content.episodes(seriesId)
+            // Only episodes started or watched: one just marked unwatched says nothing about where the series stands.
             val latest = episodes.withIndex()
                 .mapNotNull { (index, episode) -> progress[episode.id]?.let { Triple(index, episode, it) } }
+                .filter { (_, _, state) -> inProgress(state) || state.played }
                 .maxByOrNull { it.third.updatedAt } ?: return@forEach
             val (index, episode, state) = latest
             when {

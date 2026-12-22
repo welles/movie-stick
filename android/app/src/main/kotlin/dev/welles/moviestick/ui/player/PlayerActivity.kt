@@ -61,12 +61,14 @@ class PlayerActivity : ComponentActivity() {
         playback?.title?.let { outState.putString(EXTRA_ITEM, it.id) }
     }
 
+    override fun onStart() {
+        super.onStart()
+        playback?.visible = true
+    }
+
     override fun onStop() {
         super.onStop()
-        playback?.let {
-            it.player.pause()
-            it.close()
-        }
+        playback?.close()
     }
 
     override fun onDestroy() {
