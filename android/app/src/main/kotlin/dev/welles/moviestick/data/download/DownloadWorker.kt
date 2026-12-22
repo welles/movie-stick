@@ -57,6 +57,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         try {
             while (true) {
+                kicked.set(false)
                 val result = runner.run(
                     // Waiting is capped: Android 15 allows data sync services 6 hours a day.
                     keepWaiting = { System.currentTimeMillis() - started < MAX_WAIT && enterForeground(null) },
@@ -69,7 +70,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 delay(POLL)
             }
         } finally {
-            if (waitingHere) waiting.set(false)
+            if (waitingHere) {
+                waiting.set(false)
+                // Asked for during the last run: a run of its own, so nothing asked for is lost.
+                if (kicked.getAndSet(false)) (applicationContext as MovieStickApp).container.scheduler.now()
+            }
             updates.cancel()
         }
         Result.success()
@@ -82,7 +87,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val CHANNEL = "downloads"
         private const val NOTIFICATION_ID = 1
         private const val POLL = 30_000L
-        private val waiting = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** A worker waits in the foreground and runs again soon by itself. */
+        internal val waiting = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** A run was asked for while it waited: it runs once more before it ends. */
+        internal val kicked = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val MAX_WAIT = 4 * 60 * 60 * 1000L
 
         fun createChannel(context: Context) {
