@@ -106,7 +106,8 @@ namespace MovieStick.Server.Data.Migrations
 
                     b.HasIndex("VariantId");
 
-                    b.HasIndex("DeviceId", "ItemId");
+                    b.HasIndex("DeviceId", "ItemId")
+                        .IsUnique();
 
                     b.ToTable("jobs", (string)null);
                 });

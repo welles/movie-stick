@@ -73,16 +73,29 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
         }
     }
 
-    /// <summary>After a restart: what was transcoding starts over, half-written files go.</summary>
+    /// <summary>After a restart: what was transcoding starts over, half-written and orphaned files go, and files
+    /// that vanished from the cache (it may be wiped) are made again for whoever still wants them.</summary>
     private async Task RecoverAsync(CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MovieStickDb>();
+        var cleaner = scope.ServiceProvider.GetRequiredService<CacheCleaner>();
         await db.Variants.Where(v => v.State == VariantState.Transcoding)
             .ExecuteUpdateAsync(v => v.SetProperty(x => x.State, VariantState.Queued), ct);
-        var files = scope.ServiceProvider.GetRequiredService<CacheCleaner>().FilesDirectory;
-        if (Directory.Exists(files))
-            foreach (var part in Directory.EnumerateFiles(files, "*.part")) File.Delete(part);
+
+        foreach (var variant in await db.Variants.Where(v => v.State == VariantState.Ready).ToListAsync(ct))
+            if (variant.FilePath is null || !File.Exists(variant.FilePath))
+            {
+                logger.LogWarning("The file of {Title} is missing from the cache; it is made again when needed", variant.Title);
+                CacheCleaner.ForgetFile(variant);
+            }
+        await db.SaveChangesAsync(ct);
+
+        if (!Directory.Exists(cleaner.FilesDirectory)) return;
+        var known = (await db.Variants.Where(v => v.FilePath != null).Select(v => v.FilePath!).ToListAsync(ct)).ToHashSet();
+        foreach (var file in Directory.EnumerateFiles(cleaner.FilesDirectory))
+            if (file.EndsWith(".part", StringComparison.Ordinal) || !known.Contains(file))
+                File.Delete(file);
     }
 
     private async Task<string?> PickAsync(CancellationToken ct)
@@ -119,23 +132,26 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
         var db = scope.ServiceProvider.GetRequiredService<MovieStickDb>();
         var transcoder = scope.ServiceProvider.GetRequiredService<Transcoder>();
         var cleaner = scope.ServiceProvider.GetRequiredService<CacheCleaner>();
+        var output = Path.Combine(cleaner.FilesDirectory, $"{variantId}.mkv");
 
-        var variant = await db.Variants.FindAsync([variantId], stoppingToken);
-        if (variant is null) return;
-        variant.State = VariantState.Transcoding;
-        variant.Error = null;
-        await db.SaveChangesAsync(stoppingToken);
-
+        // Registered before anything else, so a cancel that arrives from now on is never missed.
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         lock (runningLock) running = (variantId, cancel);
         progress[variantId] = 0;
-        var output = Path.Combine(cleaner.FilesDirectory, $"{variantId}.mkv");
-        logger.LogInformation("Transcoding {Title} ({Quality}, {Languages})", variant.Title, variant.Quality, variant.Languages);
+        Variant? variant = null;
         try
         {
+            variant = await db.Variants.FindAsync([variantId], stoppingToken);
+            if (variant is null) return;
+            variant.State = VariantState.Transcoding;
+            variant.Error = null;
+            await db.SaveChangesAsync(stoppingToken);
+            logger.LogInformation("Transcoding {Title} ({Quality}, {Languages})", variant.Title, variant.Quality, variant.Languages);
+
+            var profile = QualityProfiles.Find(variant.Quality) ?? throw new MediaException($"Unknown quality {variant.Quality}.");
+            var languages = LanguageModes.Parse(variant.Languages) ?? throw new MediaException($"Unknown languages {variant.Languages}.");
             var result = await transcoder.TranscodeAsync(
-                new TranscodeRequest(variant.SourcePath, output, QualityProfiles.Find(variant.Quality)!,
-                    LanguageModes.Parse(variant.Languages)!.Value, variant.OriginalLanguage, variant.Title),
+                new TranscodeRequest(variant.SourcePath, output, profile, languages, variant.OriginalLanguage, variant.Title),
                 new Progress<double>(value => progress[variantId] = value), cancel.Token);
 
             variant.State = VariantState.Ready;
@@ -156,17 +172,23 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
                 .ExecuteUpdateAsync(v => v.SetProperty(x => x.State, VariantState.Queued), CancellationToken.None);
             throw;
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or DbUpdateConcurrencyException)
         {
-            // Nobody wants it any more; the job endpoint has removed it.
-            logger.LogInformation("Stopped transcoding {Title}", variant.Title);
+            // Nobody wants it any more: the job endpoint has removed it, also when the cancel came just before or
+            // after ffmpeg ran.
+            logger.LogInformation("Stopped transcoding {Title}", variant?.Title ?? variantId);
+            if (File.Exists(output)) File.Delete(output);
         }
-        catch (Exception e) when (e is MediaException or IOException or InvalidOperationException)
+        catch (Exception e)
         {
-            logger.LogWarning("Transcoding {Title} failed: {Message}", variant.Title, e.Message);
+            // Anything else (ffmpeg missing, file not readable, …) fails the file instead of leaving it stuck; it can
+            // be retried from the app.
+            logger.LogWarning(e, "Transcoding {Title} failed", variant?.Title ?? variantId);
+            if (File.Exists(output)) File.Delete(output);
+            var message = e is MediaException ? e.Message : $"{e.GetType().Name}: {e.Message}";
             await db.Variants.Where(v => v.Id == variantId).ExecuteUpdateAsync(v => v
                 .SetProperty(x => x.State, VariantState.Failed)
-                .SetProperty(x => x.Error, e.Message.Length > 2000 ? e.Message[..2000] : e.Message), CancellationToken.None);
+                .SetProperty(x => x.Error, message.Length > 2000 ? message[..2000] : message), CancellationToken.None);
         }
         finally
         {

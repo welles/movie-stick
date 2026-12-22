@@ -48,10 +48,14 @@ Getestet auf dem Server (i7-14700, UHD 770) mit dem `jellyfin-ffmpeg` des Jellyf
 - **Variante = Datei** (Item, Stufe, Sprachen, Profilversion), von allen Geräten geteilt; **Auftrag = Wunsch eines Geräts**. Ein Item, das ein Gerät schon hat oder erwartet (in irgendeiner Stufe), wird beim erneuten Auswählen übersprungen; `POST /api/stick/removed` gibt es wieder frei.
 - **Abbrechen** löscht den Auftrag; wartet niemand mehr auf eine unfertige Datei, wird sie verworfen (laufendes ffmpeg wird beendet). Fertige Dateien bleiben im Cache.
 - **Warteschlange reihum**: Das Gerät, das am längsten nicht dran war, kommt zuerst, jedes Gerät in der Reihenfolge seiner Auswahl. Der Stand liegt nur im Speicher; nach einem Neustart beginnt die Reihe neu.
-- **Cache-Grenze** (`MovieStick__Cache__MaxGigabytes`, 500): Nach jeder fertigen Datei werden Dateien entfernt, auf die kein offener Auftrag mehr wartet, am längsten unbenutzte zuerst. Ein schon heruntergeladener Auftrag behält dann keine Datei mehr (`variantId` null).
+- **Cache-Grenze** (`MovieStick__Cache__MaxGigabytes`, 500): Nach jeder fertigen Datei werden Dateien entfernt, auf die kein offener Auftrag mehr wartet, am längsten unbenutzte zuerst. Die Variante bleibt dabei ohne Datei stehen (Name und Angaben für die Auftragsliste); wählt sie jemand wieder, wird sie neu gemacht. Ebenso, wenn eine Datei aus dem Cache verschwunden ist (Start, Download, erneute Auswahl). Beim Start werden Dateien ohne Variante gelöscht.
 - **Zweiter Durchlauf mit fester Bitrate** (VBR, 90 % der Obergrenze, `maxrate` = Obergrenze), wenn das Video im ersten Durchlauf darüber lag; siehe CQP-Falle oben.
-- **Downmix**: 5.1 und 7.1 nach Kanalposition, Mitte (Dialog) mit 0,7, Front 0,5, Surround 0,35 bzw. 2 × 0,25, ohne LFE. Muss noch angehört werden.
+- **Downmix**: 5.1 und 7.1 nach Kanalposition ohne LFE, Mitte (Dialog) am stärksten: 0,45 / Front 0,32 / Surround 0,23 bzw. 0,42 / 0,30 / 2 × 0,14. Je Seite Summe 1, damit nichts übersteuert. Muss noch angehört werden.
+- **Decodieren auf der GPU** nur, was die iGPU kann (8 Bit 4:2:0; 10 Bit 4:2:0 bei HEVC, AV1, VP9); sonst (10-Bit-H.264, 4:4:4) in Software und hochladen (`hwupload`).
+- **Ein Auftrag je Gerät und Item** (eindeutiger Index); Auswahlen werden nacheinander angelegt, damit Doppeltipp und zwei Geräte mit derselben Sammlung nicht kollidieren.
+- **Unerwartete Fehler** (ffmpeg fehlt, Datei nicht lesbar, …) lassen die Datei „fehlgeschlagen“ zurück statt hängen; „Erneut versuchen“ geht.
 - **Erzwungene Bild-Untertitel** anhand der Statistik-Tags von mkvmerge (`NUMBER_OF_FRAMES`); kein Durchlesen der Datei. Am echten „The Fall Guy“ geprüft: Deutsch 82 Einblendungen (erzwungen) gegen 4173 und 6067.
+- **Länge prüfen** an der Videospur (Matroska-Tag `DURATION`), nicht an der längsten Spur der Quelle.
 - **Sammlungen in `item.json`**: nur die Sammlung, über die der Film ausgewählt wurde. Wer einen Film einzeln wählt, sieht ihn auf dem Stick nicht unter der Sammlung (Jellyfin hat keine schnelle Abfrage „Sammlungen eines Films“).
 - **Größenschätzung** schon beim Auswählen aus Jellyfins Spurliste (dieselben Regeln), ohne die Datei zu lesen; genaue Größe nach dem Transcodieren.
 - **Image**: `jellyfin-ffmpeg7` (7.1.4, Ubuntu noble) aus Jellyfins Paketquelle; bringt den Intel-Treiber `iHD` selbst mit, braucht keine Gruppe für `/dev/dri/renderD128`.

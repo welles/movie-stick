@@ -16,6 +16,7 @@ public sealed class TestApp : WebApplicationFactory<Program>
     public FakeJellyfin Jellyfin { get; } = new();
     public int LoginAttemptsPerMinute { get; init; } = 1000;
     public double CacheGigabytes { get; init; } = 500;
+    public string FfprobePath { get; init; } = "ffprobe";
 
     public MovieStick.Server.Jobs.TranscodeQueue Queue => Services.GetRequiredService<MovieStick.Server.Jobs.TranscodeQueue>();
 
@@ -27,6 +28,7 @@ public sealed class TestApp : WebApplicationFactory<Program>
         builder.UseSetting("MovieStick:Auth:LoginAttemptsPerMinute", LoginAttemptsPerMinute.ToString());
         builder.UseSetting("MovieStick:Cache:MaxGigabytes", CacheGigabytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
         builder.UseSetting("MovieStick:Transcode:HardwareAcceleration", "none");
+        builder.UseSetting("MovieStick:Transcode:FfprobePath", FfprobePath);
         builder.ConfigureServices(services =>
             services.AddHttpClient<JellyfinClient>().ConfigurePrimaryHttpMessageHandler(() => Jellyfin));
     }

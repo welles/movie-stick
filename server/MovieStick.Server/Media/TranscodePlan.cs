@@ -24,7 +24,7 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
         if (hardware && !copy)
         {
             args.AddRange(["-init_hw_device", $"qsv=hw:{qsvDevice}", "-filter_hw_device", "hw"]);
-            if (GpuDecodable.Contains(video.Codec)) args.AddRange(["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]);
+            if (DecodesOnGpu(video)) args.AddRange(["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]);
         }
         args.AddRange(["-i", source]);
 
@@ -42,9 +42,9 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
         else if (hardware)
         {
             var size = $"w={width}:h={height}:format=nv12";
-            var filter = GpuDecodable.Contains(video.Codec)
-                ? (hdr ? $"vpp_qsv=tonemap=1:{size}" : $"scale_qsv={size}")
-                : $"format=nv12,hwupload=extra_hw_frames=64,scale_qsv={size}";
+            // Frames decoded in software are uploaded to the GPU first.
+            var upload = DecodesOnGpu(video) ? "" : hdr ? "format=p010le,hwupload=extra_hw_frames=64," : "format=nv12,hwupload=extra_hw_frames=64,";
+            var filter = upload + (hdr ? $"vpp_qsv=tonemap=1:{size}" : $"scale_qsv={size}");
             args.AddRange(["-vf", filter, "-c:v", "hevc_qsv", "-preset", "slow"]);
             args.AddRange(capKbps is { } cap
                 ? ["-b:v", $"{cap * 9 / 10}k", "-maxrate", $"{cap}k", "-bufsize", $"{cap * 2}k"]
@@ -59,7 +59,7 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
                 : ["-crf", profile.GlobalQuality.ToString(CultureInfo.InvariantCulture)]);
         }
 
-        // Audio: AAC stereo; surround is folded down with the centre (dialogue) at full level.
+        // Audio: AAC stereo; surround is folded down with the centre (dialogue) emphasised.
         for (var i = 0; i < tracks.Audio.Count; i++)
         {
             var track = tracks.Audio[i];
@@ -86,6 +86,15 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
         return new TranscodePlan(args, copy, width, height);
     }
 
+    /// <summary>Decoded on the iGPU only in formats it can (8-bit 4:2:0; 10-bit 4:2:0 for HEVC, AV1 and VP9). Others,
+    /// e.g. 10-bit H.264 or 4:4:4, are decoded in software and uploaded.</summary>
+    internal static bool DecodesOnGpu(MediaStream video) => GpuDecodable.Contains(video.Codec) && video.PixelFormat switch
+    {
+        null or "yuv420p" or "yuvj420p" or "nv12" => true,
+        "yuv420p10le" or "p010le" => video.Codec is "hevc" or "av1" or "vp9",
+        _ => false,
+    };
+
     /// <summary>Copy only what is already HEVC 8-bit, at most 1080p, and not larger than the level would make it
     /// (average rate of the whole file, so a 30 GB 1080p remux is always encoded).</summary>
     public static bool CanCopyVideo(MediaInfo media, MediaStream video, QualityProfile profile) =>
@@ -104,12 +113,13 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
         return (Even(width * scale), Even(height * scale));
     }
 
-    /// <summary>Stereo from 5.1 or 7.1 by channel position (FL FR FC LFE BL BR [SL SR]), dialogue centre at full
-    /// level, without LFE; other layouts use ffmpeg's default downmix.</summary>
+    /// <summary>Stereo from 5.1 or 7.1 by channel position (FL FR FC LFE BL BR [SL SR]), without LFE. The centre
+    /// (dialogue) weighs most; the gains of each side add up to 1, so loud scenes cannot clip. Other layouts use
+    /// ffmpeg's default downmix.</summary>
     internal static string? DownmixFilter(int channels) => channels switch
     {
-        6 => "pan=stereo|c0=0.7*c2+0.5*c0+0.35*c4|c1=0.7*c2+0.5*c1+0.35*c5",
-        8 => "pan=stereo|c0=0.7*c2+0.5*c0+0.25*c4+0.25*c6|c1=0.7*c2+0.5*c1+0.25*c5+0.25*c7",
+        6 => "pan=stereo|c0=0.45*c2+0.32*c0+0.23*c4|c1=0.45*c2+0.32*c1+0.23*c5",
+        8 => "pan=stereo|c0=0.42*c2+0.30*c0+0.14*c4+0.14*c6|c1=0.42*c2+0.30*c1+0.14*c5+0.14*c7",
         _ => null,
     };
 }

@@ -36,7 +36,8 @@ public sealed class MovieStickDb(DbContextOptions<MovieStickDb> options) : DbCon
         {
             job.ToTable("jobs");
             job.HasKey(j => j.Id);
-            job.HasIndex(j => new { j.DeviceId, j.ItemId });
+            // One job per item and device: chosen again, an item is skipped (spec 3.2).
+            job.HasIndex(j => new { j.DeviceId, j.ItemId }).IsUnique();
             job.Property(j => j.State).HasConversion<string>().HasMaxLength(16);
             job.HasOne(j => j.Device).WithMany().HasForeignKey(j => j.DeviceId).OnDelete(DeleteBehavior.Cascade);
             job.HasOne(j => j.Variant).WithMany(v => v.Jobs).HasForeignKey(j => j.VariantId).OnDelete(DeleteBehavior.SetNull);
