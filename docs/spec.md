@@ -149,13 +149,13 @@ Wie notes-app (`docs/decisions.md`, „Update aus der App“), vereinfacht auf e
   | Deutsch + Original | alle deutschen und alle der Originalsprache | alle deutschen und der Originalsprache |
   | Original | alle der Originalsprache | alle deutschen und der Originalsprache |
 
-  **Alle Spuren der gewählten Sprachen** kommen mit, auch Audiodeskription und Kommentare: Eine falsch erkannte Hauptspur lässt sich so im Urlaub im Player umschalten, statt zu fehlen. Jede weitere Stereo-Tonspur kostet die Audiobitrate der Stufe, bei „Mittel“ etwa 115 MB je 2 h Film; Untertitel sind vernachlässigbar.
+  **Je Sprache eine normale Tonspur, dazu alle Audiodeskriptionen und Kommentare**, und alle Untertitel der gewählten Sprachen. Mehrere normale Spuren einer Sprache sind fast immer dieselbe Fassung in verschiedenen Formaten (z. B. 7.1 TrueHD und 5.1 AC3), die als Stereo gleich wären; behalten wird die mit den meisten Kanälen. Jede weitere Stereo-Tonspur kostet die Audiobitrate der Stufe, bei „Mittel“ etwa 115 MB je 2 h Film; Untertitel sind vernachlässigbar.
 
   Spurauswahl und Markierung (abgeleitet aus einer Stichprobe der Bibliothek):
   - Sprache über die ISO-639-Tags (`ger`/`deu`/`de`); sie sind in der Bibliothek durchweg gesetzt.
   - „Original“ ist die Sprache aus `OriginalLanguage` in Jellyfin (ISO 639-1, z. B. `en`; Jellyfin 12.4 liefert sie mit). Fehlt sie oder hat die Datei keine Tonspur in dieser Sprache, gilt die Sprache der ersten Tonspur, die nicht Deutsch ist; gibt es keine, ist Deutsch das Original.
-  - **Hauptspur** je Sprache: unter den Spuren ohne Audiodeskription oder Kommentar im Titel (`Audio Description`, `Audiodeskription`, `Hörfilm`, `Commentary`, `Kommentar`, `AD`) die mit `default`-Markierung, sonst die erste. Sie steht vorn und ist als Standard markiert (bei „Deutsch + Original“ die deutsche).
-  - Audiodeskription und Kommentar stehen hinten, nie als Standard, und bekommen einen eindeutigen Titel („Deutsch – Audiodeskription“, „Englisch – Kommentar“). Die übrigen Spuren heißen nach Sprache und Kanälen der Quelle („Deutsch“, „Deutsch 2“), damit der Player sie unterscheidbar anzeigt.
+  - **Hauptspur** je Sprache: unter den Spuren ohne Audiodeskription oder Kommentar im Titel (`Audio Description`, `Audiodeskription`, `Hörfilm`, `Commentary`, `Kommentar`, `AD`) die mit den meisten Kanälen, bei Gleichstand die mit `default`-Markierung, sonst die erste. Die übrigen normalen Spuren der Sprache entfallen. Sie steht vorn und ist als Standard markiert (bei „Deutsch + Original“ die deutsche).
+  - Audiodeskription und Kommentar stehen hinten, nie als Standard, und bekommen einen eindeutigen Titel („Deutsch – Audiodeskription“, „Englisch – Kommentar“). Die Hauptspur heißt nach der Sprache („Deutsch“).
   - Erzwungene Untertitel: `forced`-Markierung **oder** „forced“ im Titel (z. B. `[ForcedNarrative]`, `de--forced--`). Bei PGS ohne beides gilt eine Spur als erzwungen, wenn sie weniger als ein Viertel der Einblendungen der vollständigen Spur derselben Sprache hat (Pakete zählen mit ffprobe). Erkannte werden in der Datei als `forced` markiert und heißen „Deutsch (nur Fremdsprachiges)“; `[CC]`/SDH-Spuren heißen „Deutsch (für Hörgeschädigte)“.
 - Eine fertige Datei heißt **Variante** und ist eindeutig durch (Jellyfin-Item, Qualitätsstufe, Spracheinstellung, Profilversion). Ändert sich eine Stufe im Server, steigt die Profilversion; vorhandene Dateien auf dem Stick bleiben gültig.
 - Fortschritt aus `-progress` von ffmpeg, Restzeit geschätzt. Abbruch löscht die halbe Datei.
@@ -363,7 +363,7 @@ Keine. Was erst beim Testen entschieden werden kann, steht als Startwert in der 
 - Jedes Gerät meldet sich mit einem Jellyfin-Konto an (Passwort oder Quick Connect); das ist zugleich das Schloss des Dienstes und bestimmt Sichtbarkeit und Fortschritt. Kein QR-Koppeln, kein API-Schlüssel, kein Secret.
 - Nicht auf die Eltern festgelegt: auch mein Handy mit eigenem Stick; Oberfläche für Tablet und Handy.
 - Serien nur als ganze Staffeln. Sammlungen zum Durchsehen und als Ganzes einreihbar, auch offline auf dem Stick sichtbar.
-- Alle Ton- und Untertitelspuren der gewählten Sprachen kommen mit (auch Audiodeskription und Kommentar, klar benannt und nicht als Standard), damit man im Player umschalten kann.
+- Je Sprache eine normale Tonspur (die mit den meisten Kanälen; doppelte Fassungen in anderen Formaten entfallen), dazu alle Audiodeskriptionen und Kommentare (klar benannt, nie Standard) und alle Untertitel der gewählten Sprachen.
 - Kein Kopieren großer Quellen: Video wird nur kopiert, wenn es schon HEVC und höchstens so groß und so hoch komprimiert wie die Stufe ist.
 - Stack wie notes-app (.NET 10, Kotlin/Compose, Image mit APK, Update aus der App).
 - Tablet: Xiaomi Redmi Pad Pro (Android 14, HEVC in Hardware).
