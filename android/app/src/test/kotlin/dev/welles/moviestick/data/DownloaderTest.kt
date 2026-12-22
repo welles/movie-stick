@@ -313,4 +313,13 @@ class DownloaderTest {
         assertEquals("anderes Gerät, noch ohne json", folder.at("Das Boot (1981).mkv")!!.readText())
         assertNotNull(root.at("Filme/Das Boot (1981) [m1]/item.json"))
     }
+
+    @Test
+    fun aFolderDifferingOnlyInCaseIsTheSameFolder() = runTest {
+        val root = stick()
+        root.dir("Filme").dir("DAS BOOT (1981)")
+        Downloader(FakeApi(movie()), device).download(job(), root, MemoryWriter(root = root))
+        assertEquals(listOf("DAS BOOT (1981)"), root.at("Filme")!!.children().map { it.name })
+        assertNotNull(root.at("Filme/DAS BOOT (1981)/DAS BOOT (1981).mkv"))
+    }
 }

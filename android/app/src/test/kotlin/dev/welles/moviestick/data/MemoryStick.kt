@@ -46,7 +46,7 @@ class MemoryNode(
 class MemoryWriter(private val failing: Boolean = false, private val root: MemoryNode? = null) : dev.welles.moviestick.data.stick.StickWriter {
     override fun createDirectory(parent: StickNode, name: String): StickNode {
         if (failing) throw java.io.IOException("read-only")
-        (parent.child(name) as MemoryNode?)?.let { if (it.isDirectory) return it }
+        parent.children().firstOrNull { it.isDirectory && it.name.equals(name, ignoreCase = true) }?.let { return it }
         return (parent as MemoryNode).dir(name)
     }
 

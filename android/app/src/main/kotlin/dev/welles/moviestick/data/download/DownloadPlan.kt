@@ -15,15 +15,17 @@ object DownloadPlan {
         return jobs.filter { it.state == "downloaded" && it.itemId !in onStick }.map { it.itemId }.distinct()
     }
 
-    /** Unfinished downloads to delete: own part files once nothing waits for them any more, those of other devices
-     *  after [FOREIGN_PART_DAYS] days (the other device may still resume them). Videos without a readable json are
+    /** Unfinished downloads to delete, after [FOREIGN_PART_DAYS] days: own part files once nothing waits for them
+     *  any more (another login on this device may still resume them; a cancel deletes its part at once), those of
+     *  other devices in any case (the other device may still resume them). Videos without a readable json are
      *  never deleted here: the json may only be damaged or newer than this app, and the video is the valuable part. */
     fun leftovers(incomplete: List<IncompleteFile>, deviceId: String, jobs: List<JobInfo>, nowMillis: Long): List<IncompleteFile> {
         val waiting = jobs.any { it.isOpen }
         val cutoff = nowMillis - FOREIGN_PART_DAYS * 24 * 60 * 60 * 1000
         return incomplete.filter { file ->
             if (!file.name.endsWith(".part")) false
-            else if (file.ownerDeviceId == deviceId) !waiting
+            // Own ones wait as long when nothing is open: they may belong to another login on this device.
+            else if (file.ownerDeviceId == deviceId) !waiting && file.lastModified in 1..<cutoff
             else file.lastModified in 1..<cutoff
         }
     }

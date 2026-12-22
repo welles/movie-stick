@@ -73,7 +73,8 @@ class SafStickNode(
 
 class SafStickWriter(private val resolver: ContentResolver, private val treeUri: Uri) : StickWriter {
     override fun createDirectory(parent: StickNode, name: String): StickNode {
-        parent.child(name)?.let { if (it.isDirectory) return it }
+        // FAT and exFAT ignore case: a folder differing only in case is this one.
+        parent.children().firstOrNull { it.isDirectory && it.name.equals(name, ignoreCase = true) }?.let { return it }
         val created = DocumentsContract.createDocument(resolver, (parent as SafStickNode).documentUri, Document.MIME_TYPE_DIR, name)
             ?: error("Cannot create $name")
         requireName(created, name)
@@ -87,7 +88,7 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
             ?: error("Cannot create $name")
         if (existing == null) requireName(uri, name)
         try {
-            resolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: error("Cannot write $name")
+            openSynced(uri, "wt").use { it.write(bytes) }
         } catch (e: Exception) {
             // No empty file left behind (a full stick, pulled out while writing).
             if (existing == null) runCatching { DocumentsContract.deleteDocument(resolver, uri) }
@@ -104,8 +105,28 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
         return node(uri, name, BINARY, 0)
     }
 
-    override fun openAppend(node: StickNode): OutputStream =
-        resolver.openOutputStream((node as SafStickNode).documentUri, "wa") ?: throw IOException("Cannot write ${node.name}")
+    override fun openAppend(node: StickNode): OutputStream = openSynced((node as SafStickNode).documentUri, "wa")
+
+    /** A stream that is on the stick when closed (fsync), not only in the page cache: a title counts as complete,
+     *  and the server is told, right after its writes, and the stick may be pulled any moment then. */
+    private fun openSynced(uri: Uri, mode: String): OutputStream {
+        val descriptor = resolver.openFileDescriptor(uri, mode) ?: throw IOException("Cannot write $uri")
+        return object : java.io.FileOutputStream(descriptor.fileDescriptor) {
+            override fun close() {
+                try {
+                    flush()
+                    // A failing sync means the stick is gone, which the next write shows anyway.
+                    runCatching { fd.sync() }
+                } finally {
+                    try {
+                        super.close()
+                    } finally {
+                        descriptor.close()
+                    }
+                }
+            }
+        }
+    }
 
     override fun openRead(node: StickNode): InputStream =
         resolver.openInputStream((node as SafStickNode).documentUri) ?: throw IOException("Cannot read ${node.name}")
