@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.welles.moviestick.AppContainer
 import dev.welles.moviestick.data.api.ApiException
+import dev.welles.moviestick.data.api.Meta
 import dev.welles.moviestick.data.session.Account
 import dev.welles.moviestick.data.home.Place
 import dev.welles.moviestick.data.stick.StickState
@@ -21,6 +22,14 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     val stick: StateFlow<StickState> = container.stick.state
     val serverUrl: StateFlow<String> = container.session.serverUrlFlow
     val deviceName: String = container.session.deviceName
+    val meta: StateFlow<Meta?> = container.settings.meta
+    val quality: StateFlow<String?> = container.settings.quality
+    val languages: StateFlow<String?> = container.settings.languages
+
+    fun effectiveQuality() = container.settings.effectiveQuality()
+    fun effectiveLanguages() = container.settings.effectiveLanguages()
+    fun setQuality(key: String) = container.settings.setQuality(key)
+    fun setLanguages(key: String) = container.settings.setLanguages(key)
 
     fun stickChooser() = container.stick.chooseIntent()
     fun stickChosen(uri: Uri) = container.stick.choose(uri)

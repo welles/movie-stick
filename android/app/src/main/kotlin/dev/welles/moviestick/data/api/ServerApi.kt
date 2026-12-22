@@ -1,6 +1,18 @@
 package dev.welles.moviestick.data.api
 
+import dev.welles.moviestick.data.download.ChunkReader
+import dev.welles.moviestick.data.download.DownloadApi
 import dev.welles.moviestick.data.login.LoginBackend
+import dev.welles.moviestick.data.stick.StickItem
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.request.delete
+import io.ktor.client.request.parameter
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLPathPart
+import io.ktor.utils.io.readAvailable
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -35,7 +47,7 @@ interface ServerConnection {
 }
 
 /** The server's HTTP API (spec 4.4). Every call throws [ApiException] on failure. */
-class ServerApi(private val http: HttpClient, private val connection: ServerConnection) : LoginBackend {
+class ServerApi(private val http: HttpClient, private val connection: ServerConnection) : LoginBackend, DownloadApi {
 
     /** True if this server answers within [timeoutMillis]: the device is at home (spec 6.1). Any answer is not
      *  enough: a captive portal or another device at the address must not count as home, as the token and the
@@ -78,6 +90,115 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
         }
     }
 
+    // Catalog (spec 3.2). sort: "added" (newest first) or "name".
+
+    suspend fun movies(search: String?, sort: String, start: Int, limit: Int): Page<LibraryItem> = list("movies", search, sort, start, limit)
+    suspend fun shows(search: String?, sort: String, start: Int, limit: Int): Page<LibraryItem> = list("shows", search, sort, start, limit)
+    suspend fun collections(search: String?, sort: String, start: Int, limit: Int): Page<LibraryItem> = list("collections", search, sort, start, limit)
+
+    private suspend fun list(kind: String, search: String?, sort: String, start: Int, limit: Int): Page<LibraryItem> = call {
+        http.get(url("/api/library/$kind")) {
+            common()
+            search?.trim()?.takeIf { it.isNotEmpty() }?.let { parameter("search", it) }
+            parameter("sort", sort)
+            parameter("start", start)
+            parameter("limit", limit)
+        }
+    }
+
+    override suspend fun item(itemId: String): ItemDetails = call { http.get(url("/api/library/items/${segment(itemId)}")) { common() } }
+
+    suspend fun seasons(seriesId: String): List<Season> = call { http.get(url("/api/library/shows/${segment(seriesId)}/seasons")) { common() } }
+
+    override suspend fun collection(collectionId: String): CollectionDetails =
+        call { http.get(url("/api/library/collections/${segment(collectionId)}")) { common() } }
+
+    /** The address of a poster for an image loader (which sends [token] itself). */
+    fun imageUrl(itemId: String, tag: String?, maxWidth: Int): String =
+        url("/api/library/items/${segment(itemId)}/image?type=Primary&maxWidth=$maxWidth") + (tag?.let { "&tag=${segment(it)}" } ?: "")
+
+    val token: String? get() = connection.token
+
+    override suspend fun image(itemId: String, maxWidth: Int): ByteArray? = try {
+        call<ByteArray> { http.get(url("/api/library/items/${segment(itemId)}/image?type=Primary&maxWidth=$maxWidth")) { common() } }
+    } catch (e: ApiException) {
+        if (e.status == 404) null else throw e
+    }
+
+    // Jobs (spec 3.2, 4.3).
+
+    suspend fun estimate(itemId: String, quality: String, languages: String): Estimate = call {
+        http.get(url("/api/jobs/estimate")) {
+            common()
+            parameter("itemId", itemId)
+            parameter("quality", quality)
+            parameter("languages", languages)
+        }
+    }
+
+    suspend fun createJobs(request: CreateJobsRequest): CreateJobsResponse = call { http.post(url("/api/jobs")) { common(); json(request) } }
+
+    override suspend fun jobs(): List<JobInfo> = call { http.get(url("/api/jobs")) { common() } }
+
+    suspend fun cancelJob(jobId: String) {
+        call<Unit> { http.delete(url("/api/jobs/${segment(jobId)}")) { common() } }
+    }
+
+    suspend fun retryJob(jobId: String): JobInfo = call { http.post(url("/api/jobs/${segment(jobId)}/retry")) { common() } }
+
+    override suspend fun downloaded(jobId: String) {
+        call<Unit> { http.post(url("/api/jobs/${segment(jobId)}/downloaded")) { common() } }
+    }
+
+    override suspend fun stickRemoved(itemIds: List<String>) {
+        call<Unit> { http.post(url("/api/stick/removed")) { common(); json(RemovedRequest(itemIds)) } }
+    }
+
+    override suspend fun variantItem(variantId: String): StickItem =
+        call { http.get(url("/api/variants/${segment(variantId)}/item")) { common() } }
+
+    /** Streams the file: no overall time limit (a film takes minutes), but a stalled connection fails. Errors of
+     *  [block] (the stick) come out as they are, errors of the network as [ApiException]. */
+    override suspend fun <T> variantFile(variantId: String, offset: Long, block: suspend (partial: Boolean, reader: ChunkReader) -> T): T {
+        try {
+            return http.prepareGet(url("/api/variants/${segment(variantId)}/file")) {
+                common()
+                if (offset > 0) header(HttpHeaders.Range, "bytes=$offset-")
+                timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS; socketTimeoutMillis = 60_000 }
+            }.execute { response ->
+                if (!response.status.isSuccess()) throw failure(response)
+                val channel = response.bodyAsChannel()
+                val reader = ChunkReader { buffer ->
+                    try {
+                        channel.readAvailable(buffer, 0, buffer.size)
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        throw unreachable()
+                    }
+                }
+                try {
+                    block(response.status == HttpStatusCode.PartialContent, reader)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    throw BlockFailure(e)
+                }
+            }
+        } catch (e: BlockFailure) {
+            throw e.cause
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw unreachable()
+        }
+    }
+
+    private class BlockFailure(override val cause: Exception) : Exception(cause)
+
+    private fun unreachable() = ApiException("unreachable", "Der Server ist nicht erreichbar.")
+
+    private fun segment(value: String) = value.encodeURLPathPart()
+
     private fun url(path: String) = connection.baseUrl.trimEnd('/') + path
 
     private fun HttpRequestBuilder.common() {
@@ -95,21 +216,9 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
             request()
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            throw ApiException("unreachable", "Der Server ist nicht erreichbar.")
+            throw unreachable()
         }
-        if (!response.status.isSuccess()) {
-            val error = try {
-                JsonFormat.decodeFromString<ApiError>(response.bodyAsText())
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                null
-            }
-            throw ApiException(
-                error?.error?.ifEmpty { null } ?: "http_${response.status.value}",
-                error?.message?.ifEmpty { null } ?: "Der Server hat einen Fehler gemeldet (${response.status.value}).",
-                response.status.value,
-            )
-        }
+        if (!response.status.isSuccess()) throw failure(response)
         if (T::class == Unit::class) return Unit as T
         return try {
             response.body()
@@ -117,6 +226,21 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
             if (e is kotlinx.coroutines.CancellationException) throw e
             throw ApiException("bad_response", "Die Antwort des Servers ist unverständlich.")
         }
+    }
+
+    /** The server's error answer as an exception. */
+    private suspend fun failure(response: HttpResponse): ApiException {
+        val error = try {
+            JsonFormat.decodeFromString<ApiError>(response.bodyAsText())
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
+        return ApiException(
+            error?.error?.ifEmpty { null } ?: "http_${response.status.value}",
+            error?.message?.ifEmpty { null } ?: "Der Server hat einen Fehler gemeldet (${response.status.value}).",
+            response.status.value,
+        )
     }
 
     companion object {

@@ -4,6 +4,9 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 
 /** The stick through Android's Storage Access Framework: one query per folder, with names, types, sizes and dates
  *  (much faster than DocumentFile, which asks per file). */
@@ -12,7 +15,7 @@ class SafStickNode(
     private val treeUri: Uri,
     val documentId: String,
     override val name: String,
-    private val mimeType: String,
+    val mimeType: String,
     override val length: Long,
     override val lastModified: Long,
 ) : StickNode {
@@ -74,23 +77,45 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
         val created = DocumentsContract.createDocument(resolver, (parent as SafStickNode).documentUri, Document.MIME_TYPE_DIR, name)
             ?: error("Cannot create $name")
         requireName(created, name)
-        return node(created, name, Document.MIME_TYPE_DIR)
+        return node(created, name, Document.MIME_TYPE_DIR, 0)
     }
 
-    override fun writeText(parent: StickNode, name: String, text: String): StickNode {
+    override fun writeBytes(parent: StickNode, name: String, bytes: ByteArray, mimeType: String): StickNode {
         val existing = parent.child(name) as SafStickNode?
         val uri = existing?.documentUri
-            ?: DocumentsContract.createDocument(resolver, (parent as SafStickNode).documentUri, "application/json", name)
+            ?: DocumentsContract.createDocument(resolver, (parent as SafStickNode).documentUri, mimeType, name)
             ?: error("Cannot create $name")
         if (existing == null) requireName(uri, name)
         try {
-            resolver.openOutputStream(uri, "wt")?.use { it.write(text.encodeToByteArray()) } ?: error("Cannot write $name")
+            resolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: error("Cannot write $name")
         } catch (e: Exception) {
             // No empty file left behind (a full stick, pulled out while writing).
             if (existing == null) runCatching { DocumentsContract.deleteDocument(resolver, uri) }
             throw e
         }
-        return node(uri, name, "application/json")
+        return node(uri, name, mimeType, bytes.size.toLong())
+    }
+
+    /** As a binary file: with a video type, providers may add ".mkv" to the part file's name. */
+    override fun createFile(parent: StickNode, name: String): StickNode {
+        val uri = DocumentsContract.createDocument(resolver, (parent as SafStickNode).documentUri, BINARY, name)
+            ?: error("Cannot create $name")
+        requireName(uri, name)
+        return node(uri, name, BINARY, 0)
+    }
+
+    override fun openAppend(node: StickNode): OutputStream =
+        resolver.openOutputStream((node as SafStickNode).documentUri, "wa") ?: throw IOException("Cannot write ${node.name}")
+
+    override fun openRead(node: StickNode): InputStream =
+        resolver.openInputStream((node as SafStickNode).documentUri) ?: throw IOException("Cannot read ${node.name}")
+
+    override fun rename(node: StickNode, newName: String): StickNode {
+        val renamed = DocumentsContract.renameDocument(resolver, (node as SafStickNode).documentUri, newName)
+            ?: throw IOException("Cannot rename ${node.name}")
+        val actual = displayName(renamed)
+        if (actual != newName) throw IOException("${node.name} was renamed to $actual instead of $newName")
+        return node(renamed, newName, node.mimeType, node.length)
     }
 
     override fun delete(node: StickNode): Boolean =
@@ -99,14 +124,21 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
     /** The provider may pick another name if [name] is taken in some way ("MovieStick (1)"): such a document would
      *  never be found again, so it is removed and the write fails. */
     private fun requireName(uri: Uri, name: String) {
-        val actual = resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        val actual = displayName(uri)
         if (actual != name) {
             runCatching { DocumentsContract.deleteDocument(resolver, uri) }
             error("$name was created as $actual")
         }
     }
 
-    private fun node(uri: Uri, name: String, mime: String) =
-        SafStickNode(resolver, treeUri, DocumentsContract.getDocumentId(uri), name, mime, 0, System.currentTimeMillis())
+    private fun displayName(uri: Uri): String? =
+        resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    private fun node(uri: Uri, name: String, mime: String, length: Long) =
+        SafStickNode(resolver, treeUri, DocumentsContract.getDocumentId(uri), name, mime, length, System.currentTimeMillis())
+
+    private companion object {
+        const val BINARY = "application/octet-stream"
+    }
 }

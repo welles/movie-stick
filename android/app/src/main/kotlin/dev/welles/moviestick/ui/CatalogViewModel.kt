@@ -1,0 +1,254 @@
+package dev.welles.moviestick.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.welles.moviestick.AppContainer
+import dev.welles.moviestick.data.api.ApiException
+import dev.welles.moviestick.data.api.CreateJobsRequest
+import dev.welles.moviestick.data.api.Estimate
+import dev.welles.moviestick.data.api.ItemDetails
+import dev.welles.moviestick.data.api.JobInfo
+import dev.welles.moviestick.data.api.LibraryItem
+import dev.welles.moviestick.data.api.Page
+import dev.welles.moviestick.data.api.Season
+import dev.welles.moviestick.data.download.DownloadStatus
+import dev.welles.moviestick.data.stick.StickState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Choosing from Jellyfin (spec 3.2): lists with search and sort, details, choosing for the stick, the jobs. */
+class CatalogViewModel(private val container: AppContainer) : ViewModel() {
+    enum class Section(val label: String) { Movies("Filme"), Series("Serien"), Collections("Sammlungen"), Jobs("Aufträge") }
+    enum class Sort(val key: String, val label: String) { Added("added", "Neueste"), Name("name", "A–Z") }
+
+    data class ListState(
+        val items: List<LibraryItem> = emptyList(),
+        val total: Int = 0,
+        val loading: Boolean = false,
+        val error: String? = null,
+    ) {
+        val hasMore: Boolean get() = items.size < total
+    }
+
+    /** An opened title: its details, and what choosing it would add. */
+    data class Detail(
+        val item: LibraryItem,
+        val details: ItemDetails? = null,
+        val estimate: Estimate? = null,
+        val seasons: List<Season> = emptyList(),
+        val seasonEstimates: Map<String, Estimate> = emptyMap(),
+        val movies: List<LibraryItem> = emptyList(),
+        val loading: Boolean = true,
+        val error: String? = null,
+    )
+
+    /** Choosing [itemId] needs more space than the stick has left. */
+    data class SpaceWarning(val itemId: String, val neededBytes: Long, val freeBytes: Long)
+
+    var section by mutableStateOf(Section.Movies)
+        private set
+    var search by mutableStateOf("")
+    var sort by mutableStateOf(Sort.Added)
+        private set
+
+    private val _list = MutableStateFlow(ListState())
+    val list: StateFlow<ListState> = _list.asStateFlow()
+    private var loading: Job? = null
+
+    /** Opened titles, the last one shown (a movie opened from a collection lies on top of it). */
+    val stack = mutableStateListOf<Detail>()
+
+    private val _jobs = MutableStateFlow<List<JobInfo>>(emptyList())
+    val jobs: StateFlow<List<JobInfo>> = _jobs.asStateFlow()
+    val downloads: StateFlow<DownloadStatus> = container.downloads.status
+    val stick: StateFlow<StickState> = container.stick.state
+
+    private val _message = MutableStateFlow<String?>(null)
+    /** A short note for the user (snackbar). */
+    val message: StateFlow<String?> = _message.asStateFlow()
+    private val _spaceWarning = MutableStateFlow<SpaceWarning?>(null)
+    val spaceWarning: StateFlow<SpaceWarning?> = _spaceWarning.asStateFlow()
+
+    fun imageUrl(itemId: String, tag: String?, maxWidth: Int) = container.api.imageUrl(itemId, tag, maxWidth)
+    val token: String? get() = container.session.token
+
+    fun select(section: Section) {
+        if (section == this.section) return
+        this.section = section
+        stack.clear()
+        reload()
+    }
+
+    fun sortBy(sort: Sort) {
+        if (sort == this.sort) return
+        this.sort = sort
+        reload()
+    }
+
+    /** The list from the start (new section, search or sort). */
+    fun reload() {
+        loading?.cancel()
+        if (section == Section.Jobs) return refreshJobs()
+        _list.value = ListState(loading = true)
+        loading = viewModelScope.launch { load(start = 0) }
+    }
+
+    fun loadMore() {
+        val state = _list.value
+        if (state.loading || !state.hasMore || state.error != null || loading?.isActive == true) return
+        _list.update { it.copy(loading = true) }
+        loading = viewModelScope.launch { load(start = state.items.size) }
+    }
+
+    private suspend fun load(start: Int) {
+        val api = container.api
+        val query = search.trim().ifEmpty { null }
+        try {
+            val page: Page<LibraryItem> = when (section) {
+                Section.Movies -> api.movies(query, sort.key, start, PAGE)
+                Section.Series -> api.shows(query, sort.key, start, PAGE)
+                Section.Collections -> api.collections(query, sort.key, start, PAGE)
+                Section.Jobs -> return
+            }
+            _list.update { ListState((if (start == 0) emptyList() else it.items) + page.items, page.total) }
+        } catch (e: ApiException) {
+            _list.update { it.copy(loading = false, error = e.message) }
+        }
+    }
+
+    fun open(item: LibraryItem) {
+        stack += Detail(item)
+        loadDetail(item)
+    }
+
+    fun back() {
+        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+    }
+
+    private fun loadDetail(item: LibraryItem) {
+        viewModelScope.launch {
+            val api = container.api
+            val quality = container.settings.effectiveQuality()
+            val languages = container.settings.effectiveLanguages()
+            try {
+                val details = api.item(item.id)
+                var detail = Detail(item, details, loading = false)
+                when (item.type) {
+                    "series" -> {
+                        val seasons = api.seasons(item.id)
+                        detail = detail.copy(seasons = seasons)
+                        update(item.id) { detail }
+                        val estimates = seasons.associate { it.id to api.estimate(it.id, quality, languages) }
+                        detail = detail.copy(seasonEstimates = estimates)
+                    }
+                    "collection" -> {
+                        val collection = api.collection(item.id)
+                        detail = detail.copy(movies = collection.items, estimate = api.estimate(item.id, quality, languages))
+                    }
+                    else -> detail = detail.copy(estimate = api.estimate(item.id, quality, languages))
+                }
+                update(item.id) { detail }
+            } catch (e: ApiException) {
+                update(item.id) { it.copy(loading = false, error = e.message) }
+            }
+        }
+    }
+
+    private fun update(itemId: String, change: (Detail) -> Detail) {
+        val index = stack.indexOfLast { it.item.id == itemId }
+        if (index >= 0) stack[index] = change(stack[index])
+    }
+
+    /** "Auf den Stick": warns first if the stick is too small for this and the open jobs (spec 3.2). */
+    fun choose(itemId: String, estimate: Estimate?, force: Boolean = false) {
+        _spaceWarning.value = null
+        val free = (container.stick.state.value as? StickState.Ready)?.freeBytes
+        val needed = (estimate?.estimatedBytes ?: 0) + _jobs.value.filter { it.isOpen }.sumOf { it.bytes }
+        if (!force && free != null && needed > free) {
+            _spaceWarning.value = SpaceWarning(itemId, needed, free)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val created = container.api.createJobs(
+                    CreateJobsRequest(itemId, container.settings.effectiveQuality(), container.settings.effectiveLanguages()),
+                )
+                _message.value = when (created.created.size) {
+                    0 -> "Schon ausgewählt"
+                    1 -> "Kommt auf den Stick"
+                    else -> "${created.created.size} Titel kommen auf den Stick"
+                }
+                container.scheduler.now()
+                refreshJobs()
+                stack.toList().forEach { loadDetail(it.item) }
+            } catch (e: ApiException) {
+                _message.value = e.message
+            }
+        }
+    }
+
+    fun dismissSpaceWarning() {
+        _spaceWarning.value = null
+    }
+
+    fun messageShown() {
+        _message.value = null
+    }
+
+    fun refreshJobs() {
+        viewModelScope.launch {
+            try {
+                val jobs = container.api.jobs()
+                _jobs.value = jobs
+                // Files got ready while no run waits for them (the next "later" run may be minutes away): start one,
+                // at most once a minute.
+                val now = System.currentTimeMillis()
+                if (jobs.any { it.state == "ready" } && downloads.value.transfer == null && now - lastKick > 60_000) {
+                    lastKick = now
+                    container.scheduler.now()
+                }
+            } catch (e: ApiException) {
+                // Shown again with the next poll.
+            }
+        }
+    }
+
+    fun cancel(job: JobInfo) {
+        viewModelScope.launch {
+            try {
+                container.api.cancelJob(job.id)
+                refreshJobs()
+            } catch (e: ApiException) {
+                _message.value = e.message
+            }
+        }
+    }
+
+    /** A failed transfer is tried again here; a file the server could not make is made again there. */
+    fun retry(job: JobInfo) {
+        if (job.id in downloads.value.failed) return container.downloads.retry(job.id)
+        viewModelScope.launch {
+            try {
+                container.api.retryJob(job.id)
+                container.scheduler.now()
+                refreshJobs()
+            } catch (e: ApiException) {
+                _message.value = e.message
+            }
+        }
+    }
+
+    private var lastKick = 0L
+
+    private companion object {
+        const val PAGE = 60
+    }
+}
