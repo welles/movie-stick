@@ -42,6 +42,9 @@ class Playback(context: Context, private val container: AppContainer, private va
         private set
     var isPlaying by mutableStateOf(false)
         private set
+    /** Playing or about to (buffering): what the play/pause button shows. */
+    var wantsToPlay by mutableStateOf(false)
+        private set
     var positionMillis by mutableLongStateOf(0)
         private set
     var durationMillis by mutableLongStateOf(0)
@@ -87,7 +90,12 @@ class Playback(context: Context, private val container: AppContainer, private va
                 if (!playing && player.playbackState != Player.STATE_BUFFERING) save()
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                wantsToPlay = playWhenReady && player.playbackState != Player.STATE_ENDED
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
+                wantsToPlay = player.playWhenReady && state != Player.STATE_ENDED
                 updateTimes()
                 if (state == Player.STATE_ENDED) ended()
             }
@@ -139,8 +147,13 @@ class Playback(context: Context, private val container: AppContainer, private va
     fun togglePlay() {
         if (message != null) return
         cancelCountdown()
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(0)
+            player.play()
+            return
+        }
+        // By the intent, not isPlaying: while buffering (after a jump, a slow stick) a tap still pauses.
+        if (player.playWhenReady) player.pause() else player.play()
     }
 
     fun seekBy(seconds: Int) {
