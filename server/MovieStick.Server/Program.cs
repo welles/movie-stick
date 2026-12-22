@@ -5,7 +5,9 @@ using MovieStick.Server;
 using MovieStick.Server.Auth;
 using MovieStick.Server.Data;
 using MovieStick.Server.Jellyfin;
+using MovieStick.Server.Jobs;
 using MovieStick.Server.Library;
+using MovieStick.Server.Media;
 
 // The image has neither curl nor wget: Docker's health check runs the server binary itself.
 if (args.Contains("--healthcheck"))
@@ -36,6 +38,12 @@ builder.Services.AddHttpClient<JellyfinClient>(http =>
 });
 builder.Services.AddSingleton<QuickConnectRequests>();
 builder.Services.AddScoped<ImageCache>();
+builder.Services.AddSingleton<MediaProbe>();
+builder.Services.AddScoped<Transcoder>();
+builder.Services.AddScoped<CacheCleaner>();
+builder.Services.AddScoped<JobPlanner>();
+builder.Services.AddSingleton<TranscodeQueue>();
+builder.Services.AddHostedService(services => services.GetRequiredService<TranscodeQueue>());
 
 builder.Services.AddAuthentication(DeviceAuthenticationHandler.SchemeName)
     .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, DeviceAuthenticationHandler>(DeviceAuthenticationHandler.SchemeName, null);
@@ -71,6 +79,7 @@ app.UseRateLimiter();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok", version = BuildInfo.Commit }));
 app.MapAuthEndpoints();
 app.MapLibraryEndpoints();
+app.MapJobEndpoints();
 
 app.Run();
 return 0;

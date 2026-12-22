@@ -17,6 +17,18 @@ public sealed record UserItemData(
     long PlaybackPositionTicks,
     int? UnplayedItemCount);
 
+/// <summary>A track as Jellyfin knows it (from its own ffprobe run); Index is the stream index in the file.</summary>
+public sealed record JellyfinMediaStream(int Index, string Type)
+{
+    public string? Codec { get; init; }
+    public string? Language { get; init; }
+    public string? Title { get; init; }
+    public bool IsDefault { get; init; }
+    public bool IsForced { get; init; }
+    public bool IsHearingImpaired { get; init; }
+    public int? Channels { get; init; }
+}
+
 public sealed record BaseItem(
     string Id,
     string Name,
@@ -39,6 +51,9 @@ public sealed record BaseItem(
     public string? SeriesId { get; init; }
     public string? SeriesName { get; init; }
     public string? SeasonId { get; init; }
+    public string? SeasonName { get; init; }
+    public string? Path { get; init; }
+    public List<JellyfinMediaStream>? MediaStreams { get; init; }
     public Dictionary<string, string>? ImageTags { get; init; }
     public List<string>? BackdropImageTags { get; init; }
     public UserItemData? UserData { get; init; }
