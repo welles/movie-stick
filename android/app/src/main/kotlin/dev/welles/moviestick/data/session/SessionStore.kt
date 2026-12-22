@@ -64,6 +64,7 @@ class SessionStore(context: Context) : ServerConnection {
         _serverUrl.value = clean
     }
 
+    /** Throws [java.security.GeneralSecurityException] if the Keystore cannot encrypt. */
     fun saveLogin(token: String, account: Account) {
         prefs.edit()
             .putString(KEY_TOKEN, encrypt(token))
@@ -80,10 +81,17 @@ class SessionStore(context: Context) : ServerConnection {
         _account.value = null
     }
 
+    /** The stored login, if its token can still be read: a lost or invalidated Keystore key (some devices, OS updates)
+     *  makes it unreadable, and then the app counts as logged out instead of showing an account it cannot use. */
     private fun readAccount(): Account? {
         val id = prefs.getString(KEY_USER_ID, null) ?: return null
         val name = prefs.getString(KEY_USER_NAME, null) ?: return null
-        return if (prefs.contains(KEY_TOKEN)) Account(id, name) else null
+        val stored = prefs.getString(KEY_TOKEN, null) ?: return null
+        if (decrypt(stored) == null) {
+            prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).apply()
+            return null
+        }
+        return Account(id, name)
     }
 
     private fun encrypt(value: String): String =

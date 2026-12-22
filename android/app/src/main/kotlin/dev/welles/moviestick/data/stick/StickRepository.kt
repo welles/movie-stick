@@ -83,12 +83,37 @@ class StickRepository(
         _state.value = StickState.NotChosen
     }
 
-    /** Reads the stick again (start, plugged in, after a download). */
+    /// A scan was asked for while one runs: one more afterwards covers all of them.
+    private val pending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Reads the stick again (start, plugged in, after a download). Requests while a scan is waiting are merged. */
     fun refresh() {
-        scope.launch { scan() }
+        if (!pending.compareAndSet(false, true)) return
+        scope.launch {
+            scanning.withLock {
+                pending.set(false)
+                scanSafely()
+            }
+        }
     }
 
-    suspend fun scan() = scanning.withLock {
+    suspend fun scan() = scanning.withLock { scanSafely() }
+
+    /** A stick can vanish or refuse writing at any moment (pulled out, write-protected, full): then it counts as
+     *  missing, or keeps its last content, never crashes the app. */
+    private suspend fun scanSafely() {
+        try {
+            scanUnsafe()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("StickRepository", "Reading the stick failed", e)
+            val ready = _state.value as? StickState.Ready
+            _state.value = if (ready != null && SafStickNode.root(resolver, treeUri ?: Uri.EMPTY) != null) ready.copy(refreshing = false) else StickState.Missing
+        }
+    }
+
+    private suspend fun scanUnsafe() {
         withContext(Dispatchers.IO) {
             val tree = treeUri ?: return@withContext run { _state.value = StickState.NotChosen }
             val top = SafStickNode.root(resolver, tree) ?: return@withContext run { _state.value = StickState.Missing }
@@ -118,9 +143,19 @@ class StickRepository(
         return info.stickId
     }
 
-    /** Free and total space of the stick, from its storage root (null if the provider does not say). */
-    private fun space(tree: Uri): Pair<Long?, Long?> = runCatching {
-        val rootId = DocumentsContract.getTreeDocumentId(tree).substringBefore(':')
+    /** Free and total space of the stick (null if unknown): from its storage volume's folder (the tree's root id is
+     *  the volume's uuid, e.g. "1234-ABCD"), else from the provider's roots, which apps may not be allowed to read. */
+    private fun space(tree: Uri): Pair<Long?, Long?> {
+        val rootId = runCatching { DocumentsContract.getTreeDocumentId(tree).substringBefore(':') }.getOrNull() ?: return null to null
+        val volume = context.getSystemService(StorageManager::class.java).storageVolumes
+            .firstOrNull { it.uuid.equals(rootId, ignoreCase = true) || (rootId == "primary" && it.isPrimary) }
+        volume?.directory?.let { directory ->
+            runCatching { android.os.StatFs(directory.path) }.getOrNull()?.let { return it.availableBytes to it.totalBytes }
+        }
+        return rootsSpace(tree, rootId)
+    }
+
+    private fun rootsSpace(tree: Uri, rootId: String): Pair<Long?, Long?> = runCatching {
         val roots = DocumentsContract.buildRootsUri(tree.authority!!)
         resolver.query(
             roots,

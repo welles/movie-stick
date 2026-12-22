@@ -30,15 +30,26 @@ class HomeMonitor(
     private var ticker: Job? = null
     private var callback: ConnectivityManager.NetworkCallback? = null
 
-    /** Checks now; concurrent requests share one check. */
+    private val again = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Checks now. A request while a check runs is not dropped: that check may answer for the situation before the
+     *  event (e.g. the old network), so one more follows it. */
     fun check() {
         scope.launch {
-            if (!checking.tryLock()) return@launch
+            if (!checking.tryLock()) {
+                again.set(true)
+                return@launch
+            }
             try {
-                _place.value = if (isServerReachable()) Place.Home else Place.Away
+                do {
+                    again.set(false)
+                    _place.value = if (isServerReachable()) Place.Home else Place.Away
+                } while (again.get())
             } finally {
                 checking.unlock()
             }
+            // Asked for between the last check and the unlock.
+            if (again.get()) check()
         }
     }
 
