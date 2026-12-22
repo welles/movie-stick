@@ -143,15 +143,21 @@ class Playback(context: Context, private val container: AppContainer, private va
     }
 
     fun seekBy(seconds: Int) {
-        seekedAt = System.currentTimeMillis()
+        noteSeek(player.currentPosition + seconds * 1000L)
         // Watching the end again: the next episode does not cut it off.
         cancelCountdown()
         if (seconds < 0) player.seekBack() else player.seekForward()
         updateTimes()
     }
 
+    /** Arms the settle rule only for a jump from before the last tenth into it; any other jump ends it. */
+    private fun noteSeek(targetMillis: Long) {
+        val limit = (player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return) * ProgressRules.WATCHED_FRACTION
+        seekedAt = if (player.currentPosition < limit && targetMillis >= limit) System.currentTimeMillis() else 0
+    }
+
     fun seekTo(millis: Long) {
-        seekedAt = System.currentTimeMillis()
+        noteSeek(millis)
         cancelCountdown()
         player.seekTo(millis)
         updateTimes()

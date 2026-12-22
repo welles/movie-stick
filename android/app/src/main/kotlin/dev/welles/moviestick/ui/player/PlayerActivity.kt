@@ -46,12 +46,18 @@ class PlayerActivity : ComponentActivity() {
                 finish()
                 return@launch
             }
+            // The account the progress belongs to: also read anew after the system restarted the app.
+            container.session.loaded.first { it }
             val playback = Playback(this@PlayerActivity, container, lifecycleScope).also { playback = it }
             // Stopped while the stick was read: it waits for the screen to show again.
             playback.visible = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
             playback.start(title, fromStart)
             setContent {
-                MovieStickTheme { PlayerScreen(playback, onClose = ::finish) }
+                MovieStickTheme { PlayerScreen(playback, onClose = {
+                    // At once, not in onStop, which may come seconds later: no sound over the list, the right position.
+                    playback.close()
+                    finish()
+                }) }
             }
         }
     }
