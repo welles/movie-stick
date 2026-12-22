@@ -8,7 +8,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.welles.moviestick.data.home.Place
 import dev.welles.moviestick.data.stick.StickState
 
-/** Choosing from Jellyfin (spec 3.2): only at home, logged in, with a stick. The catalog itself follows in step 6. */
+/** Choosing from Jellyfin (spec 3.2): only at home, logged in, with a stick. */
 @Composable
 fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean?, modifier: Modifier = Modifier) {
     val stick by app.stick.collectAsStateWithLifecycle()
@@ -27,6 +27,6 @@ fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean?, modifier: Mod
         stick == StickState.Missing -> Message(modifier, "Stick einstecken")
         stick == StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
         stick == StickState.Unreadable -> Message(modifier, "Der Stick lässt sich nicht lesen")
-        else -> Message(modifier, "Die Auswahl kommt mit dem nächsten Update.")
+        else -> CatalogScreen(modifier)
     }
 }

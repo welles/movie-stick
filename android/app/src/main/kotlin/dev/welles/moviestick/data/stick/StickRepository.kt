@@ -163,6 +163,22 @@ class StickRepository(
         }
     }
 
+    /** The stick's MovieStick folder and a writer for it, for downloads; null if no stick is there. Throws
+     *  [StickNotWritableException] or [StickUnreadableException] like a scan. */
+    fun openForWriting(): Pair<StickNode, StickWriter>? {
+        val tree = treeUri ?: return null
+        val top = SafStickNode.root(resolver, tree) ?: return null
+        val writer = SafStickWriter(resolver, tree)
+        return StickSetup.prepare(top, writer).root to writer
+    }
+
+    /** Free bytes on the stick, null if unknown. */
+    fun freeBytes(): Long? = treeUri?.let { space(it).first }
+
+    /** Deletes a file by its uri (an unfinished download from the index). */
+    fun delete(uri: String): Boolean =
+        runCatching { DocumentsContract.deleteDocument(resolver, Uri.parse(uri)) }.getOrDefault(false)
+
     /** Free and total space of the stick (null if unknown): from its storage volume's folder (the tree's root id is
      *  the volume's uuid, e.g. "1234-ABCD"), else from the provider's roots, which apps may not be allowed to read. */
     private fun space(tree: Uri): Pair<Long?, Long?> {

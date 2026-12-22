@@ -1,0 +1,209 @@
+package dev.welles.moviestick.data.download
+
+import dev.welles.moviestick.data.api.ApiException
+import dev.welles.moviestick.data.api.JobInfo
+import dev.welles.moviestick.data.stick.CollectionInfo
+import dev.welles.moviestick.data.stick.SeriesInfo
+import dev.welles.moviestick.data.stick.StickIndexer
+import dev.welles.moviestick.data.stick.StickItem
+import dev.welles.moviestick.data.stick.StickNode
+import dev.welles.moviestick.data.stick.StickWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import java.security.MessageDigest
+
+/** The file arrived, but not as the server made it (size or checksum): it is deleted and loaded again. */
+class DownloadCorruptException(message: String) : Exception(message)
+
+/** Loads one finished file onto the stick (spec 5): first as ".<name>.<device id>.part", resumed with Range after an
+ *  interruption, checked against size and SHA-256, renamed, then the posters and the json files; item.json comes last,
+ *  as only a title with its json counts as complete.
+ *
+ *  Errors: [ApiException] for the server or network, [DownloadCorruptException] for a broken file, anything else
+ *  for the stick (full, pulled out). */
+class Downloader(private val api: DownloadApi, private val deviceId: String) {
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+
+    /** Where a title goes: its folder, the video's name, the json's name and, for an episode, its series' folder. */
+    private class Place(val folder: StickNode, val videoName: String, val metadataName: String, val series: StickNode? = null)
+
+    /** [onProgress] gets the bytes on the stick and the file's size. Returns once the title is on the stick and the
+     *  server knows it. */
+    suspend fun download(job: JobInfo, root: StickNode, writer: StickWriter, onProgress: (Long, Long) -> Unit = { _, _ -> }) =
+        withContext(Dispatchers.IO) {
+            val variantId = job.variantId ?: throw ApiException("not_ready", "Die Datei ist noch nicht fertig.")
+            val item = api.variantItem(variantId)
+            if (item.sizeBytes <= 0 || item.sha256.isBlank()) throw ApiException("not_ready", "Die Datei ist noch nicht fertig.")
+            val place = placeFor(item, root, writer)
+
+            val existing = place.folder.child(place.metadataName)?.let { readItem(it) }
+            val video = place.folder.child(place.videoName)
+            if (existing?.item?.jellyfinId == item.item.jellyfinId && video != null && video.length == item.sizeBytes) {
+                // Already there (loaded by another device, or the confirmation got lost).
+                api.downloaded(job.id)
+                return@withContext
+            }
+
+            val part = transfer(variantId, item, place, writer, onProgress)
+            video?.let { writer.delete(it) }
+            writer.rename(part, place.videoName)
+            decorate(item, place, root, writer)
+            writer.writeText(place.folder, place.metadataName, json.encodeToString(StickItem.serializer(), item))
+            api.downloaded(job.id)
+        }
+
+    /** Downloads into the part file (resuming it) and checks it; the complete, checked part file. */
+    private suspend fun transfer(variantId: String, item: StickItem, place: Place, writer: StickWriter, onProgress: (Long, Long) -> Unit): StickNode {
+        val partName = StickIndexer.partName(place.videoName, deviceId)
+        var part = place.folder.child(partName)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var offset = 0L
+        if (part != null) {
+            // Its bytes are hashed again: they are what is on the stick, whatever happened before.
+            offset = writer.openRead(part).use { input ->
+                val buffer = ByteArray(BUFFER)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                    total += n
+                }
+                total
+            }
+            if (offset > item.sizeBytes) {
+                writer.delete(part)
+                part = null
+                offset = 0
+                digest.reset()
+            }
+        }
+        if (part == null) part = writer.createFile(place.folder, partName)
+        onProgress(offset, item.sizeBytes)
+
+        if (offset < item.sizeBytes) {
+            val target = part
+            api.variantFile(variantId, offset) { partial, reader ->
+                if (offset > 0 && !partial) {
+                    // The server sent the whole file: start over.
+                    writer.delete(target)
+                    part = writer.createFile(place.folder, partName)
+                    offset = 0
+                    digest.reset()
+                }
+                writer.openAppend(part!!).use { output ->
+                    val buffer = ByteArray(BUFFER)
+                    var written = offset
+                    var reported = 0L
+                    while (true) {
+                        val n = reader.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                        digest.update(buffer, 0, n)
+                        written += n
+                        if (written > item.sizeBytes) break
+                        if (written - reported >= PROGRESS_STEP) {
+                            reported = written
+                            onProgress(written, item.sizeBytes)
+                        }
+                    }
+                    offset = written
+                }
+            }
+        }
+        onProgress(offset, item.sizeBytes)
+
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        if (offset != item.sizeBytes || !hash.equals(item.sha256, ignoreCase = true)) {
+            writer.delete(part!!)
+            throw DownloadCorruptException("Expected ${item.sizeBytes} bytes with ${item.sha256}, got $offset with $hash")
+        }
+        return part!!
+    }
+
+    private fun placeFor(item: StickItem, root: StickNode, writer: StickWriter): Place {
+        val meta = item.item
+        if (meta.type == "episode" && meta.seriesId != null) {
+            val seriesParent = writer.createDirectory(root, StickIndexer.SERIES)
+            val series = ownFolder(seriesParent, StickNames.seriesFolder(meta), meta.seriesId, writer) { folder ->
+                folder.child("series.json")?.let { readSeries(it)?.jellyfinId }
+                    // A folder without series.json: by its episodes.
+                    ?: folder.children().firstOrNull { it.isDirectory }?.children()
+                        ?.firstOrNull { it.name.endsWith(".json") }?.let { readItem(it)?.item?.seriesId }
+            }
+            val season = writer.createDirectory(series, StickNames.seasonFolder(meta))
+            val base = StickNames.episodeBase(meta)
+            return Place(season, "$base.mkv", "$base.json", series)
+        }
+        val moviesParent = writer.createDirectory(root, StickIndexer.MOVIES)
+        val name = StickNames.movieFolder(meta)
+        val folder = ownFolder(moviesParent, name, meta.jellyfinId, writer) { folder ->
+            folder.child("item.json")?.let { readItem(it)?.item?.jellyfinId }
+        }
+        return Place(folder, "${folder.name}.mkv", "item.json")
+    }
+
+    /** The folder [name], unless it belongs to another title (by [idOf]): then the name with the id. */
+    private fun ownFolder(parent: StickNode, name: String, id: String, writer: StickWriter, idOf: (StickNode) -> String?): StickNode {
+        val existing = parent.child(name)
+        val owner = existing?.takeIf { it.isDirectory }?.let(idOf)
+        return if (existing == null || owner == null || owner == id) writer.createDirectory(parent, name)
+        else writer.createDirectory(parent, StickNames.withId(name, id))
+    }
+
+    /** Posters, series.json and the collections: helpful, not essential, so a failure here does not fail the file. */
+    private suspend fun decorate(item: StickItem, place: Place, root: StickNode, writer: StickWriter) {
+        val meta = item.item
+        val series = place.series
+        if (series != null && meta.seriesId != null) {
+            run {
+                optional { if (series.child("series.json") == null) {
+                    val details = api.item(meta.seriesId)
+                    writer.writeText(series, "series.json", json.encodeToString(SeriesInfo.serializer(), SeriesInfo(details.id, details.name, details.overview, details.year)))
+                } }
+                optional { poster(series, meta.seriesId, writer) }
+            }
+            meta.seasonId?.let { seasonId -> optional { poster(place.folder, seasonId, writer) } }
+        } else {
+            optional { poster(place.folder, meta.jellyfinId, writer) }
+        }
+        for (collection in item.collections) optional {
+            val details = api.collection(collection.id)
+            val parent = writer.createDirectory(root, StickIndexer.COLLECTIONS)
+            val folder = ownFolder(parent, StickNames.clean(details.collection.name), collection.id, writer) { folder ->
+                folder.child("collection.json")?.let { runCatching { json.decodeFromString<CollectionInfo>(it.readText()).jellyfinId }.getOrNull() }
+            }
+            val info = CollectionInfo(
+                details.collection.id, details.collection.name, details.collection.overview,
+                details.items.map { it.id }, details.items.size,
+            )
+            writer.writeText(folder, "collection.json", json.encodeToString(CollectionInfo.serializer(), info))
+            poster(folder, collection.id, writer)
+        }
+    }
+
+    private suspend fun poster(folder: StickNode, itemId: String, writer: StickWriter) {
+        if (folder.child("poster.jpg") != null) return
+        val bytes = api.image(itemId) ?: return
+        writer.writeBytes(folder, "poster.jpg", bytes, "image/jpeg")
+    }
+
+    private suspend fun optional(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Missing posters or collection info are fetched again with the next title.
+        }
+    }
+
+    private fun readItem(node: StickNode): StickItem? = runCatching { json.decodeFromString<StickItem>(node.readText()) }.getOrNull()
+    private fun readSeries(node: StickNode): SeriesInfo? = runCatching { json.decodeFromString<SeriesInfo>(node.readText()) }.getOrNull()
+
+    private companion object {
+        const val BUFFER = 256 * 1024
+        const val PROGRESS_STEP = 4L * 1024 * 1024
+    }
+}

@@ -25,6 +25,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import dev.welles.moviestick.BuildConfig
 import dev.welles.moviestick.data.stick.StickState
 
@@ -62,6 +70,8 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
                 Text("Nicht angemeldet", style = MaterialTheme.typography.bodyLarge)
                 OutlinedButton(onClick = { showLogin = true }) { Text("Anmelden") }
             }
+
+            Choices(app)
 
             HorizontalDivider()
             Section("Stick")
@@ -108,4 +118,41 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
 @Composable
 private fun Section(title: String) {
     Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+}
+
+/** Quality and languages for new titles (spec 6.2), as the server offers them; per device. */
+@Composable
+private fun Choices(app: AppViewModel) {
+    val meta by app.meta.collectAsStateWithLifecycle()
+    val quality by app.quality.collectAsStateWithLifecycle()
+    val languages by app.languages.collectAsStateWithLifecycle()
+    val offered = meta ?: return
+    HorizontalDivider()
+    Section("Qualität")
+    Text("Gilt für Titel, die neu ausgewählt werden. Höher sieht besser aus und braucht mehr Platz.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val currentQuality = remember(quality, offered) { app.effectiveQuality() }
+    offered.qualities.forEach { q ->
+        // Video and sound together, per hour of film.
+        val perHour = (q.expectedVideoKbps + q.audioKbps) * 3600L * 1000 / 8
+        Choice(q.name, "etwa ${size(perHour)} pro Stunde", q.key == currentQuality) { app.setQuality(q.key) }
+    }
+    HorizontalDivider()
+    Section("Sprachen")
+    val currentLanguages = remember(languages, offered) { app.effectiveLanguages() }
+    offered.languages.forEach { l -> Choice(l.name, null, l.key == currentLanguages) { app.setLanguages(l.key) } }
+}
+
+@Composable
+private fun Choice(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
 }

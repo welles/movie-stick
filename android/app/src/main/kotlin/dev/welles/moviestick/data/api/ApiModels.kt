@@ -59,3 +59,96 @@ data class Meta(
     val languages: List<LanguageInfo>,
     val app: AndroidAppInfo? = null,
 )
+
+// Catalog (spec 4.4, /api/library).
+
+@Serializable
+data class Page<T>(val items: List<T>, val total: Int)
+
+/** type: "movie", "series" or "collection". */
+@Serializable
+data class LibraryItem(
+    val id: String,
+    val type: String,
+    val name: String,
+    val year: Int? = null,
+    val runtimeSeconds: Long? = null,
+    val imageTag: String? = null,
+    val played: Boolean = false,
+    val playbackPositionSeconds: Long = 0,
+    val childCount: Int? = null,
+)
+
+@Serializable
+data class ItemDetails(
+    val id: String,
+    val type: String,
+    val name: String,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val overview: String? = null,
+    val runtimeSeconds: Long? = null,
+    val officialRating: String? = null,
+    val communityRating: Double? = null,
+    val genres: List<String> = emptyList(),
+    val originalLanguage: String? = null,
+    val imageTag: String? = null,
+    val backdropTag: String? = null,
+    val played: Boolean = false,
+    val playbackPositionSeconds: Long = 0,
+    val childCount: Int? = null,
+)
+
+@Serializable
+data class Season(
+    val id: String,
+    val name: String,
+    val number: Int? = null,
+    val episodeCount: Int,
+    val runtimeSeconds: Long = 0,
+    val imageTag: String? = null,
+    val played: Boolean = false,
+)
+
+@Serializable
+data class CollectionDetails(val collection: ItemDetails, val items: List<LibraryItem>)
+
+// Jobs (spec 4.3, 4.4, /api/jobs).
+
+/** How many files a choice makes, how many the device already has or waits for, and how large the missing ones are. */
+@Serializable
+data class Estimate(val count: Int, val alreadyOnDevice: Int, val estimatedBytes: Long)
+
+@Serializable
+data class CreateJobsRequest(val itemId: String, val quality: String, val languages: String)
+
+@Serializable
+data class CreateJobsResponse(val created: List<JobInfo>, val skipped: Int, val estimatedBytes: Long)
+
+/** state: "queued", "transcoding", "ready", "failed" or "downloaded". */
+@Serializable
+data class JobInfo(
+    val id: String,
+    val itemId: String,
+    val sourceItemId: String,
+    val type: String,
+    val name: String,
+    val seriesName: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val state: String,
+    val progress: Double? = null,
+    val bytes: Long = 0,
+    val bytesAreEstimate: Boolean = true,
+    val variantId: String? = null,
+    val quality: String = "",
+    val languages: String = "",
+    val error: String? = null,
+    val createdAt: String = "",
+) {
+    /** Not yet on the stick and not failed: waiting, being made or ready to transfer. */
+    val isOpen: Boolean get() = state == "queued" || state == "transcoding" || state == "ready"
+}
+
+@Serializable
+data class RemovedRequest(val itemIds: List<String>)
