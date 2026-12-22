@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The server is only in the home network, by its private address over plain HTTP (spec 6.1). Allowing cleartext in
+     general is the only way: Android's config cannot express IP ranges, only host names. Nothing else is fetched. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

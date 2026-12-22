@@ -1,0 +1,26 @@
+package dev.welles.moviestick
+
+import android.app.Application
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+
+class MovieStickApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        container.stick.refresh()
+        // At home or away is checked only while the app is in the foreground (spec 6.1).
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                container.home.start(this@MovieStickApp)
+                container.stick.refresh()
+            }
+
+            override fun onStop(owner: LifecycleOwner) = container.home.stop(this@MovieStickApp)
+        })
+    }
+}
