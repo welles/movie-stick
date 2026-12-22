@@ -69,11 +69,13 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        (application as MovieStickApp).container.playerVisible = true
         playback?.shown()
     }
 
     override fun onStop() {
         super.onStop()
+        (application as MovieStickApp).container.playerVisible = false
         playback?.close()
     }
 

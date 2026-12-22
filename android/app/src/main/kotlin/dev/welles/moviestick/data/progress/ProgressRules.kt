@@ -116,6 +116,11 @@ object ProgressRules {
     /** A title that has a position to resume from. */
     fun inProgress(progress: ProgressEntity?) = progress != null && progress.positionSeconds > 0
 
+    /** "Gesehene löschen" (spec 3.4): watched titles on the stick, not one being watched again (it has a position). */
+    fun watchedOnStick(content: StickContent, progress: Map<String, ProgressEntity>): List<StickTitle> =
+        content.titles.filter { progress[it.id]?.played == true && !inProgress(progress[it.id]) }
+            .sortedWith(compareBy({ it.item.item.seriesName ?: it.item.item.name }, { it.item.item.seasonNumber ?: 0 }, { it.item.item.episodeNumber ?: 0 }))
+
     /** "Weiterschauen" (spec 3.3): started titles on the stick, newest first; per series only its latest episode,
      *  or, when that was finished, the next one on the stick. */
     fun continueWatching(content: StickContent, progress: Map<String, ProgressEntity>, limit: Int = 20): List<StickTitle> {

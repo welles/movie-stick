@@ -35,8 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import dev.welles.moviestick.BuildConfig
 import dev.welles.moviestick.data.stick.StickState
+import dev.welles.moviestick.data.progress.ProgressRules
 
-/** Account, stick, server address and version (spec 6.2). Quality and languages follow with the catalog (step 6). */
+/** Account, quality, languages, stick, app version with its update, server address (spec 6.2). */
 @Composable
 fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
     val account by app.account.collectAsStateWithLifecycle()
@@ -47,6 +48,9 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
     var editedUrl by rememberSaveable(serverUrl) { mutableStateOf(serverUrl) }
     var showLogin by rememberSaveable { mutableStateOf(false) }
     var urlInvalid by rememberSaveable { mutableStateOf(false) }
+    var confirmWatched by rememberSaveable { mutableStateOf(false) }
+    val progress by app.progress.collectAsStateWithLifecycle()
+    val deleting by app.deleting.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK }?.let(app::stickChosen)
     }
@@ -65,7 +69,11 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
                 Text("…", style = MaterialTheme.typography.bodyLarge)
             } else if (current != null) {
                 Text(current.userName, style = MaterialTheme.typography.bodyLarge)
-                OutlinedButton(onClick = app::logout) { Text("Abmelden") }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = app::logout) { Text("Abmelden") }
+                    // Logs out and goes straight to the login (spec 6.2).
+                    OutlinedButton(onClick = { app.logout(); showLogin = true }) { Text("Anderes Konto") }
+                }
             } else {
                 Text("Nicht angemeldet", style = MaterialTheme.typography.bodyLarge)
                 OutlinedButton(onClick = { showLogin = true }) { Text("Anmelden") }
@@ -90,9 +98,23 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
             OutlinedButton(onClick = { picker.launch(app.stickChooser()) }) {
                 Text(if (stick == StickState.NotChosen) "Stick auswählen" else "Stick wechseln")
             }
+            (stick as? StickState.Ready)?.let { ready ->
+                val watched = remember(ready.content, progress) { ProgressRules.watchedOnStick(ready.content, progress) }
+                OutlinedButton(onClick = { confirmWatched = true }, enabled = watched.isNotEmpty() && !deleting) {
+                    Text(if (watched.isEmpty()) "Gesehene löschen" else "Gesehene löschen (${watched.size})")
+                }
+                if (confirmWatched && watched.isNotEmpty()) {
+                    ConfirmDelete(
+                        DeleteRequest("Gesehene vom Stick löschen?", watched),
+                        onConfirm = { confirmWatched = false; app.delete(watched.map { it.id }.toSet()) },
+                        onDismiss = { confirmWatched = false },
+                    )
+                }
+            }
 
             HorizontalDivider()
             Section("App")
+            UpdateCard(app, always = true)
             Text("Version ${BuildConfig.VERSION_NAME} · ${app.deviceName}", style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Weniger" else "Erweitert") }
             if (advanced) {

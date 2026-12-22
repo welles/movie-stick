@@ -41,6 +41,8 @@ fun AppShell() {
     val accountLoaded by app.accountLoaded.collectAsStateWithLifecycle()
     val login = containerViewModel { LoginViewModel(it) }
     var tab by rememberSaveable { mutableStateOf(Tab.Stick) }
+    val snackbar = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
+    LaunchedEffect(app) { app.messages.collect { snackbar.showSnackbar(it) } }
 
     // Also when the app gets home: started away, the check could not reach the server.
     LaunchedEffect(account, place == Place.Home) { if (place == Place.Home) app.checkSession() }
@@ -71,6 +73,7 @@ fun AppShell() {
         },
     ) {
         Scaffold(
+            snackbarHost = { androidx.compose.material3.SnackbarHost(snackbar) },
             topBar = {
                 TopAppBar(
                     title = { Text(tab.label) },

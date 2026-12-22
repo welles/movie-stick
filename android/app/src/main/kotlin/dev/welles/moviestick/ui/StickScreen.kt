@@ -60,6 +60,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
@@ -79,13 +81,18 @@ import dev.welles.moviestick.ui.player.displayName
 @Composable
 fun StickScreen(app: AppViewModel, modifier: Modifier = Modifier) {
     val state by app.stick.collectAsStateWithLifecycle()
-    when (val stick = state) {
-        StickState.NotChosen -> ChooseStick(app, modifier)
-        StickState.Reading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        StickState.Missing -> Message(modifier, "Stick einstecken")
-        StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
-        StickState.Unreadable -> Message(modifier, "Der Stick lässt sich nicht lesen")
-        is StickState.Ready -> StickContentScreen(app, stick, modifier)
+    Column(modifier.fillMaxSize()) {
+        // A new app version (spec 3.6) on top, whatever the stick does.
+        UpdateCard(app, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        val inner = Modifier.weight(1f)
+        when (val stick = state) {
+            StickState.NotChosen -> ChooseStick(app, inner)
+            StickState.Reading -> Box(inner.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            StickState.Missing -> Message(inner, "Stick einstecken")
+            StickState.NotWritable -> Message(inner, "Der Stick ist schreibgeschützt oder voll")
+            StickState.Unreadable -> Message(inner, "Der Stick lässt sich nicht lesen")
+            is StickState.Ready -> StickContentScreen(app, stick, inner)
+        }
     }
 }
 
@@ -120,6 +127,8 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
     var openCollection by rememberSaveable { mutableStateOf<String?>(null) }
     var resume by remember { mutableStateOf<StickTitle?>(null) }
     var actions by remember { mutableStateOf<StickTitle?>(null) }
+    var deleteRequest by remember { mutableStateOf<DeleteRequest?>(null) }
+    var seasonChoice by remember { mutableStateOf<String?>(null) }
     val progress by app.progress.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val content = stick.content
@@ -147,6 +156,13 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
 
     fun movieTile(movie: StickTitle) = tile(movie, movie.item.item.name, movie.posterUri, movie.item.item.year?.toString())
 
+    // Deleted (here or by another device): back to the list.
+    LaunchedEffect(content, openSeries, openCollection) {
+        if (stick.refreshing) return@LaunchedEffect
+        if (openSeries != null && content.series.none { it.info.jellyfinId == openSeries }) openSeries = null
+        if (openCollection != null && content.collections.none { it.info.jellyfinId == openCollection }) openCollection = null
+    }
+
     BackHandler(openSeries != null || openCollection != null) {
         openSeries = null
         openCollection = null
@@ -159,7 +175,7 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
         when {
             openSeries != null -> {
                 val series = content.series.firstOrNull { it.info.jellyfinId == openSeries }
-                DetailHeader(series?.info?.name ?: "", onBack = { openSeries = null })
+                DetailHeader(series?.info?.name ?: "", onBack = { openSeries = null }, onDelete = { seasonChoice = openSeries })
                 val episodes = content.episodes(openSeries!!)
                 val seasons = episodes.map { it.item.item.seasonNumber ?: 0 }.distinct()
                 // Series → seasons → episodes (spec 3.3); the season of the last watched episode first.
@@ -168,6 +184,8 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                 var season by rememberSaveable(openSeries) {
                     mutableStateOf(latest?.let { it.item.item.seasonNumber ?: 0 } ?: seasons.firstOrNull { it != 0 } ?: seasons.firstOrNull() ?: 0)
                 }
+                // The chosen season was deleted: the first one left.
+                if (season !in seasons) seasons.firstOrNull { it != 0 }?.let { season = it } ?: seasons.firstOrNull()?.let { season = it }
                 if (seasons.size > 1) {
                     PrimaryScrollableTabRow(selectedTabIndex = seasons.indexOf(season).coerceAtLeast(0), edgePadding = 16.dp) {
                         seasons.forEach { number ->
@@ -190,7 +208,9 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
             }
             openCollection != null -> {
                 val collection = content.collections.firstOrNull { it.info.jellyfinId == openCollection }
-                DetailHeader(collection?.info?.name ?: "", onBack = { openCollection = null })
+                DetailHeader(collection?.info?.name ?: "", onBack = { openCollection = null }, onDelete = {
+                    collection?.let { deleteRequest = DeleteRequest("Sammlung „${it.info.name}“ vom Stick löschen?", content.collectionMovies(it.info.jellyfinId)) }
+                })
                 val ids = collection?.info?.movieIds.orEmpty()
                 PosterGrid(ids.mapNotNull { id -> content.movies.firstOrNull { it.id == id } }.map(::movieTile))
             }
@@ -215,12 +235,15 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                             s.posterUri,
                             subtitle = if (count == 1) "1 Folge" else "$count Folgen",
                             watched = episodes.isNotEmpty() && episodes.all { progress[it.id]?.played == true },
+                            onLongClick = { deleteRequest = DeleteRequest("„${s.info.name}“ ganz vom Stick löschen?", episodes) },
                         ) { openSeries = s.info.jellyfinId }
                     })
                     Section.Collections -> if (content.collections.isEmpty()) Message(Modifier, empty ?: "Noch keine Sammlungen auf dem Stick")
                     else PosterGrid(content.collections.map { c ->
                         val here = c.info.movieIds.count { id -> content.titles.any { it.id == id } }
-                        Tile(c.info.jellyfinId, c.info.name, c.posterUri, subtitle = "$here von ${maxOf(c.info.total, here)} Filmen") {
+                        Tile(c.info.jellyfinId, c.info.name, c.posterUri, subtitle = "$here von ${maxOf(c.info.total, here)} Filmen", onLongClick = {
+                            deleteRequest = DeleteRequest("Sammlung „${c.info.name}“ vom Stick löschen?", content.collectionMovies(c.info.jellyfinId))
+                        }) {
                             openCollection = c.info.jellyfinId
                         }
                     })
@@ -254,12 +277,56 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
             onDismissRequest = { actions = null },
             title = { Text(displayName(title)) },
             confirmButton = {
-                Button(onClick = { actions = null; app.mark(title.id, !watched) }, modifier = Modifier.heightIn(min = 56.dp)) {
-                    Text(if (watched) "Als ungesehen markieren" else "Als gesehen markieren", fontSize = 18.sp)
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { actions = null; app.mark(title.id, !watched) }, modifier = Modifier.heightIn(min = 56.dp)) {
+                        Text(if (watched) "Als ungesehen markieren" else "Als gesehen markieren", fontSize = 18.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { actions = null; deleteRequest = DeleteRequest("„${displayName(title)}“ vom Stick löschen?", listOf(title)) },
+                        modifier = Modifier.heightIn(min = 56.dp),
+                    ) { Text("Vom Stick löschen", fontSize = 18.sp) }
                 }
             },
             dismissButton = { TextButton(onClick = { actions = null }) { Text("Abbrechen", fontSize = 18.sp) } },
         )
+    }
+
+    // In a series: a season as a whole, or the whole series (spec 3.4).
+    seasonChoice?.let { seriesId ->
+        val series = content.series.firstOrNull { it.info.jellyfinId == seriesId }
+        val seasons = content.episodes(seriesId).map { it.item.item.seasonNumber ?: 0 }.distinct()
+        AlertDialog(
+            onDismissRequest = { seasonChoice = null },
+            title = { Text("Was soll vom Stick?") },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (seasons.size > 1) seasons.forEach { number ->
+                        OutlinedButton(
+                            onClick = {
+                                seasonChoice = null
+                                deleteRequest = DeleteRequest("${seasonLabel(number)} von „${series?.info?.name.orEmpty()}“ löschen?", content.season(seriesId, number))
+                            },
+                            modifier = Modifier.heightIn(min = 56.dp),
+                        ) { Text(seasonLabel(number), fontSize = 18.sp) }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            seasonChoice = null
+                            deleteRequest = DeleteRequest("„${series?.info?.name.orEmpty()}“ ganz vom Stick löschen?", content.episodes(seriesId))
+                        },
+                        modifier = Modifier.heightIn(min = 56.dp),
+                    ) { Text("Ganze Serie", fontSize = 18.sp) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { seasonChoice = null }) { Text("Abbrechen", fontSize = 18.sp) } },
+        )
+    }
+
+    deleteRequest?.let { request ->
+        ConfirmDelete(request, onConfirm = {
+            deleteRequest = null
+            app.delete(request.titles.map { it.id }.toSet())
+        }, onDismiss = { deleteRequest = null })
     }
 }
 
@@ -390,13 +457,14 @@ private fun PosterGrid(tiles: List<Tile>, wide: Boolean = false) {
 }
 
 @Composable
-private fun DetailHeader(title: String, onBack: () -> Unit) {
+private fun DetailHeader(title: String, onBack: () -> Unit, onDelete: (() -> Unit)? = null) {
     androidx.compose.foundation.layout.Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück") }
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        onDelete?.let { IconButton(onClick = it) { Icon(Icons.Default.Delete, contentDescription = "Vom Stick löschen") } }
     }
 }
 

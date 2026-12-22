@@ -1,0 +1,69 @@
+package dev.welles.moviestick.data.stick
+
+import kotlinx.serialization.json.Json
+
+/** Deletes titles from the stick (spec 3.4), found by the uris of the index: no json has to be read for them.
+ *  The video goes first: a json left without its video (stick pulled out meanwhile) is ignored by the index, a
+ *  video left without its json would stay as an unknown file. Folders go once nothing but their posters and info
+ *  files is left; one with anything else (another device's part file) stays. */
+object StickEraser {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** Returns the ids deleted. [remaining]: ids still on the stick afterwards, for the collections. */
+    fun delete(root: StickNode, writer: StickWriter, titles: List<StickTitle>, remaining: Set<String>): Set<String> {
+        if (titles.isEmpty()) return emptySet()
+        val videos = titles.associateBy { it.videoUri }
+        val metadata = titles.associateBy { it.metadataUri }
+        val deleted = mutableSetOf<String>()
+
+        fun eraseIn(folder: StickNode): Boolean {
+            val files = folder.children()
+            val targets = files.filter { it.uri in videos || it.uri in metadata }
+            if (targets.isEmpty()) return false
+            for (video in targets.filter { it.uri in videos }) {
+                val title = videos.getValue(video.uri)
+                if (!writer.delete(video)) continue
+                deleted += title.id
+                files.firstOrNull { it.uri == title.metadataUri }?.let { writer.delete(it) }
+            }
+            return true
+        }
+
+        root.child(StickIndexer.MOVIES)?.children()?.filter { it.isDirectory }?.forEach { folder ->
+            if (eraseIn(folder)) removeIfOnly(folder, writer, setOf(POSTER))
+        }
+        root.child(StickIndexer.SERIES)?.children()?.filter { it.isDirectory }?.forEach { series ->
+            var touched = false
+            series.children().filter { it.isDirectory }.forEach { season ->
+                if (eraseIn(season)) {
+                    touched = true
+                    removeIfOnly(season, writer, setOf(POSTER))
+                }
+            }
+            if (touched) removeIfOnly(series, writer, setOf(POSTER, SERIES_FILE))
+        }
+        // Collections without any of their movies left: their folder would only hold the info.
+        if (deleted.isNotEmpty()) {
+            root.child(StickIndexer.COLLECTIONS)?.children()?.filter { it.isDirectory }?.forEach { folder ->
+                val info = folder.child(COLLECTION_FILE)?.let { runCatching { json.decodeFromString<CollectionInfo>(it.readText()) }.getOrNull() }
+                    ?: return@forEach
+                if (info.movieIds.any { it in deleted } && info.movieIds.none { it in remaining }) {
+                    removeIfOnly(folder, writer, setOf(POSTER, COLLECTION_FILE))
+                }
+            }
+        }
+        return deleted
+    }
+
+    /** Deletes [folder] if it holds nothing but files named in [disposable] (those go first). */
+    private fun removeIfOnly(folder: StickNode, writer: StickWriter, disposable: Set<String>) {
+        val left = folder.children()
+        if (left.any { it.isDirectory || it.name !in disposable }) return
+        left.forEach { writer.delete(it) }
+        if (folder.children().isEmpty()) writer.delete(folder)
+    }
+
+    private const val POSTER = "poster.jpg"
+    private const val SERIES_FILE = "series.json"
+    private const val COLLECTION_FILE = "collection.json"
+}
