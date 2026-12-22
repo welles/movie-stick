@@ -39,7 +39,7 @@ class AppContainer(context: Context) {
     val progress = dev.welles.moviestick.data.progress.ProgressRepository(database.progress(), api)
     val trackChoices = dev.welles.moviestick.data.progress.TrackChoices(context)
     /** Progress sync requests: one runs at a time, and requests meanwhile make one more run afterwards. */
-    private val progressRequests = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private val progressRequests = kotlinx.coroutines.channels.Channel<Boolean>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
     init {
         // At home, logged in and with a stick: fetch the settings' choices and start the downloads (again). Keyed
@@ -76,8 +76,18 @@ class AppContainer(context: Context) {
     init {
         scope.launch {
             var retry: kotlinx.coroutines.Job? = null
+            // Failed attempts in a row: retries stop after a few (a lasting error), the next trigger starts anew.
+            var failures = 0
+            fun retryLater() {
+                if (++failures > PROGRESS_RETRIES) return
+                retry = scope.launch {
+                    kotlinx.coroutines.delay(PROGRESS_RETRY_MILLIS)
+                    progressRequests.trySend(RETRY)
+                }
+            }
             for (request in progressRequests) {
                 retry?.cancel()
+                if (request != RETRY) failures = 0
                 val userId = session.account.value?.userId ?: continue
                 if (home.place.value != Place.Home) continue
                 // The place may be stale: the token only goes to this server.
@@ -86,19 +96,15 @@ class AppContainer(context: Context) {
                     // Perhaps only a hiccup: the place is checked again (away, it stays away until home again, which
                     // starts a sync), and while it says home, once more later. Another login starts one itself.
                     home.check()
-                    retry = scope.launch {
-                        kotlinx.coroutines.delay(PROGRESS_RETRY_MILLIS)
-                        progressRequests.trySend(Unit)
-                    }
+                    retryLater()
                     continue
                 }
                 val current = { session.account.value?.userId == userId }
-                if (!progress.sync(userId, ids, current) && current()) {
+                if (progress.sync(userId, ids, current)) {
+                    failures = 0
+                } else if (current()) {
                     // At home, but the server was busy or timed out: again later, not only on the next trigger.
-                    retry = scope.launch {
-                        kotlinx.coroutines.delay(PROGRESS_RETRY_MILLIS)
-                        progressRequests.trySend(Unit)
-                    }
+                    retryLater()
                 }
             }
         }
@@ -106,11 +112,14 @@ class AppContainer(context: Context) {
 
     /** Syncs the progress if the app is at home (after playback, on coming home, new titles on the stick). */
     fun syncProgress() {
-        progressRequests.trySend(Unit)
+        progressRequests.trySend(!RETRY)
     }
 
     private companion object {
         const val PROGRESS_RETRY_MILLIS = 2 * 60_000L
+        const val PROGRESS_RETRIES = 5
+        /** A request from a retry, not from a new trigger. */
+        const val RETRY = true
     }
 
     /** A logout still telling the old server; a new login waits for it, so the server does not delete the new one. */
