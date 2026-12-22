@@ -1,0 +1,86 @@
+using MovieStick.Server.Media;
+
+namespace MovieStick.Server.Tests;
+
+public class TranscodePlanTests
+{
+    private static MediaInfo Media(string codec, int width, int height, long sizeBytes, double seconds = 7200, string pixelFormat = "yuv420p", string? transfer = "bt709") =>
+        new(seconds, sizeBytes, [
+            new MediaStream(0, "video", codec, null, null, true, false, false, false, width, height, pixelFormat, transfer),
+            new MediaStream(1, "audio", "ac3", "ger", null, true, false, false, false, Channels: 6),
+        ]);
+
+    private static TranscodePlan Plan(MediaInfo media, bool hardware = true, int? cap = null) =>
+        TranscodePlan.Build(media, TrackSelection.Select(media, LanguageMode.GermanElseOriginal, null), QualityProfiles.Medium,
+            "/media/in.mkv", "/cache/out.mkv", "Film", hardware, "/dev/dri/renderD128", cap);
+
+    [Fact]
+    public void HugeRemuxIsAlwaysEncoded()
+    {
+        // 1080p HEVC with 30 GB over 2 h (≈ 33 Mbit/s).
+        var plan = Plan(Media("hevc", 1920, 1080, 30_000_000_000));
+        Assert.False(plan.CopiesVideo);
+        Assert.Contains("hevc_qsv", plan.Arguments);
+        Assert.Contains("-global_quality", plan.Arguments);
+        Assert.DoesNotContain("-maxrate", plan.Arguments);
+    }
+
+    [Fact]
+    public void SmallHevcIsCopied()
+    {
+        // 1080p HEVC with 800 MB over 2 h (≈ 0.9 Mbit/s, below the expected 1 Mbit/s of "Mittel").
+        var plan = Plan(Media("hevc", 1920, 800, 800_000_000));
+        Assert.True(plan.CopiesVideo);
+        Assert.Equal("copy", plan.Arguments[plan.Arguments.ToList().IndexOf("-c:v") + 1]);
+        Assert.DoesNotContain("-init_hw_device", plan.Arguments);
+    }
+
+    [Theory]
+    [InlineData("h264", 1920, 800, 800_000_000, "yuv420p")] // not HEVC
+    [InlineData("hevc", 3840, 2160, 800_000_000, "yuv420p")] // larger than 1080p
+    [InlineData("hevc", 1920, 1080, 800_000_000, "yuv420p10le")] // 10 bit
+    public void OnlySmallHevcIsCopied(string codec, int width, int height, long size, string pixelFormat) =>
+        Assert.False(Plan(Media(codec, width, height, size, pixelFormat: pixelFormat)).CopiesVideo);
+
+    [Fact]
+    public void CappedPassUsesAFixedRate()
+    {
+        var plan = Plan(Media("h264", 1920, 1080, 10_000_000_000), cap: 2000);
+        Assert.Contains("-maxrate", plan.Arguments);
+        Assert.Contains("2000k", plan.Arguments);
+        Assert.Contains("1800k", plan.Arguments);
+        Assert.DoesNotContain("-global_quality", plan.Arguments);
+    }
+
+    [Fact]
+    public void HdrIsToneMapped()
+    {
+        var plan = Plan(Media("hevc", 3840, 2160, 50_000_000_000, pixelFormat: "yuv420p10le", transfer: "smpte2084"));
+        Assert.Contains(plan.Arguments, a => a.StartsWith("vpp_qsv=tonemap=1:w=1920:h=1080", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void UnusualCodecIsDecodedInSoftwareAndUploaded()
+    {
+        var plan = Plan(Media("mpeg4", 720, 400, 1_500_000_000));
+        Assert.DoesNotContain("-hwaccel", plan.Arguments);
+        Assert.Contains(plan.Arguments, a => a.Contains("hwupload", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SurroundIsFoldedDownWithTheCentre()
+    {
+        var plan = Plan(Media("h264", 1920, 1080, 10_000_000_000));
+        Assert.Contains(plan.Arguments, a => a.StartsWith("pan=stereo|c0=0.7*c2", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(3840, 2160, 1920, 1080)]
+    [InlineData(1920, 800, 1920, 800)]
+    [InlineData(1280, 720, 1280, 720)]
+    [InlineData(4096, 1716, 1920, 804)]
+    [InlineData(1440, 1080, 1440, 1080)]
+    [InlineData(2048, 1152, 1920, 1080)]
+    public void FitsInto1080p(int width, int height, int expectedWidth, int expectedHeight) =>
+        Assert.Equal((expectedWidth, expectedHeight), TranscodePlan.FitInto(width, height));
+}
