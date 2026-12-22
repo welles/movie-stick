@@ -59,6 +59,7 @@ fun StickScreen(app: AppViewModel, modifier: Modifier = Modifier) {
     when (val stick = state) {
         StickState.NotChosen -> ChooseStick(app, modifier)
         StickState.Missing -> Message(modifier, "Stick einstecken")
+        StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
         is StickState.Ready -> StickContentScreen(stick, modifier)
     }
 }

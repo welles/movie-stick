@@ -24,9 +24,21 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun refreshStick() = container.stick.refresh()
     fun checkHome() = container.home.check()
 
+    /** A different server: the login belongs to the old one, so it ends there (best effort) and here before the
+     *  address changes; the device token never goes to the new address. */
     fun setServerUrl(url: String) {
-        container.session.setServerUrl(url)
-        container.home.check()
+        viewModelScope.launch {
+            val session = container.session
+            if (url.trim().trimEnd('/') != session.baseUrl && session.token != null) {
+                try {
+                    container.api.logout()
+                } catch (_: ApiException) {
+                }
+                session.clearLogin()
+            }
+            session.setServerUrl(url)
+            container.home.check()
+        }
     }
 
     /** Logs out on the server (also ends the Jellyfin session) and here; here even if the server cannot be reached. */
@@ -40,14 +52,15 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    /** The server no longer knows the device (removed in Jellyfin): log in again. */
+    /** The server no longer knows the device (removed in Jellyfin): log in again. Only the login that was checked is
+     *  cleared, not one made meanwhile. */
     fun checkSession() {
-        if (container.session.token == null) return
+        val token = container.session.token ?: return
         viewModelScope.launch {
             try {
                 container.api.me()
             } catch (e: ApiException) {
-                if (e.needsLogin) container.session.clearLogin()
+                if (e.needsLogin && container.session.token == token) container.session.clearLogin()
             }
         }
     }

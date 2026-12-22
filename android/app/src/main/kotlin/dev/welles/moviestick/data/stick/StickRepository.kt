@@ -18,8 +18,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import java.time.Instant
-import java.util.UUID
 
 /** Where the stick stands. */
 sealed interface StickState {
@@ -28,6 +26,9 @@ sealed interface StickState {
 
     /** A folder is chosen but not reachable: the stick is not plugged in. */
     data object Missing : StickState
+
+    /** The stick is there but cannot be set up (write-protected or full, or its stick.json cannot be read). */
+    data object NotWritable : StickState
 
     data class Ready(
         val content: StickContent,
@@ -77,10 +78,15 @@ class StickRepository(
         refresh()
     }
 
+    /** Under the scan lock: a running scan cannot publish the forgotten stick afterwards. */
     fun forget() {
-        treeUri?.let { runCatching { resolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
-        prefs.edit().remove(KEY_TREE).apply()
-        _state.value = StickState.NotChosen
+        scope.launch {
+            scanning.withLock {
+                treeUri?.let { runCatching { resolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
+                prefs.edit().remove(KEY_TREE).apply()
+                _state.value = StickState.NotChosen
+            }
+        }
     }
 
     /// A scan was asked for while one runs: one more afterwards covers all of them.
@@ -109,7 +115,12 @@ class StickRepository(
         } catch (e: Exception) {
             android.util.Log.w("StickRepository", "Reading the stick failed", e)
             val ready = _state.value as? StickState.Ready
-            _state.value = if (ready != null && SafStickNode.root(resolver, treeUri ?: Uri.EMPTY) != null) ready.copy(refreshing = false) else StickState.Missing
+            val present = SafStickNode.root(resolver, treeUri ?: Uri.EMPTY) != null
+            _state.value = when {
+                ready != null && present -> ready.copy(refreshing = false)
+                present && (e is StickNotWritableException || e is StickUnreadableException) -> StickState.NotWritable
+                else -> StickState.Missing
+            }
         }
     }
 
@@ -117,10 +128,7 @@ class StickRepository(
         withContext(Dispatchers.IO) {
             val tree = treeUri ?: return@withContext run { _state.value = StickState.NotChosen }
             val top = SafStickNode.root(resolver, tree) ?: return@withContext run { _state.value = StickState.Missing }
-            val writer = SafStickWriter(resolver, tree)
-            val root = runCatching { top.child(StickIndexer.ROOT) ?: writer.createDirectory(top, StickIndexer.ROOT) }.getOrNull()
-                ?: return@withContext run { _state.value = StickState.Missing }
-            val stickId = stickIdOf(root, writer)
+            val (root, stickId) = StickSetup.prepare(top, SafStickWriter(resolver, tree))
 
             // The last known content at once, then the fresh one.
             val (free, capacity) = space(tree)
@@ -132,15 +140,6 @@ class StickRepository(
             dao.put(StickIndexEntity(stickId, json.encodeToString(StickContent.serializer(), content), System.currentTimeMillis()))
             _state.value = StickState.Ready(content, free, capacity, refreshing = false)
         }
-    }
-
-    private fun stickIdOf(root: StickNode, writer: StickWriter): String {
-        root.child(StickIndexer.STICK_FILE)?.let { file ->
-            runCatching { json.decodeFromString<StickInfo>(file.readText()).stickId }.getOrNull()?.let { return it }
-        }
-        val info = StickInfo(stickId = UUID.randomUUID().toString(), createdAt = Instant.now().toString())
-        writer.writeText(root, StickIndexer.STICK_FILE, json.encodeToString(StickInfo.serializer(), info))
-        return info.stickId
     }
 
     /** Free and total space of the stick (null if unknown): from its storage volume's folder (the tree's root id is

@@ -82,10 +82,16 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         if (_state.value is State.QuickConnect || _state.value == State.QuickConnectExpired) _state.value = State.Idle
     }
 
+    /** A fresh start when the login is opened again: no old error. */
+    fun reset() {
+        if (_state.value !is State.QuickConnect && _state.value != State.Busy) _state.value = State.Idle
+    }
+
     private fun done(token: String, user: UserInfo) {
         try {
             container.session.saveLogin(token, Account(user.id, user.name))
-        } catch (e: java.security.GeneralSecurityException) {
+        } catch (e: Exception) {
+            // Keystore or keyset broken (GeneralSecurityException, IOException, ProviderException …).
             _state.value = State.Failed("Die Anmeldung lässt sich auf diesem Gerät nicht sicher speichern.")
             return
         }

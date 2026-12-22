@@ -23,3 +23,19 @@ class MemoryNode(
         kids += MemoryNode(name, text, length, lastModified, uri)
     }
 }
+
+/** Writes into a [MemoryNode] tree; [failing] makes every write throw (write-protected stick). */
+class MemoryWriter(private val failing: Boolean = false) : dev.welles.moviestick.data.stick.StickWriter {
+    override fun createDirectory(parent: StickNode, name: String): StickNode {
+        if (failing) throw java.io.IOException("read-only")
+        return (parent as MemoryNode).dir(name)
+    }
+
+    override fun writeText(parent: StickNode, name: String, text: String): StickNode {
+        if (failing) throw java.io.IOException("read-only")
+        (parent as MemoryNode).file(name, text)
+        return parent.child(name)!!
+    }
+
+    override fun delete(node: StickNode): Boolean = false
+}

@@ -40,7 +40,8 @@ fun AppShell() {
     val account by app.account.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Stick) }
 
-    LaunchedEffect(account) { app.checkSession() }
+    // Also when the app gets home: started away, the check could not reach the server.
+    LaunchedEffect(account, place == Place.Home) { if (place == Place.Home) app.checkSession() }
 
     NavigationSuiteScaffold(
         navigationSuiteItems = {
