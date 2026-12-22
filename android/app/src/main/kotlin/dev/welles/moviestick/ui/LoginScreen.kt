@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
     val login = containerViewModel { LoginViewModel(it) }
     LaunchedEffect(Unit) { login.reset() }
+    // Leaving the screen (back, other tab) ends a Quick Connect wait: a code confirmed later must not log in.
+    DisposableEffect(Unit) { onDispose { login.cancelQuickConnect() } }
     if (onCancel != null) BackHandler(onBack = onCancel)
     val state by login.state.collectAsStateWithLifecycle()
     var username by rememberSaveable { mutableStateOf("") }

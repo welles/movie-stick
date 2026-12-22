@@ -30,6 +30,14 @@ class StickSetupTest {
     }
 
     @Test
+    fun emptyStickFileFromAFailedWriteIsReplaced() {
+        val top = MemoryNode("USB").apply { dir("MovieStick") { file("stick.json", "") } }
+        val prepared = StickSetup.prepare(top, MemoryWriter())
+        assertEquals(36, prepared.stickId.length)
+        assertEquals(prepared.stickId, StickSetup.prepare(top, MemoryWriter(failing = true)).stickId)
+    }
+
+    @Test
     fun existingStickNeedsNoWriting() {
         val top = MemoryNode("USB").apply {
             dir("MovieStick") { file("stick.json", """{"formatVersion":1,"stickId":"abc","createdAt":"x"}""") }

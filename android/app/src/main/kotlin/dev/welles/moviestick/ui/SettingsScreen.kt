@@ -37,6 +37,7 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
     var advanced by rememberSaveable { mutableStateOf(false) }
     var editedUrl by rememberSaveable(serverUrl) { mutableStateOf(serverUrl) }
     var showLogin by rememberSaveable { mutableStateOf(false) }
+    var urlInvalid by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK }?.let(app::stickChosen)
     }
@@ -87,7 +88,8 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedButton(onClick = { app.setServerUrl(editedUrl) }, enabled = editedUrl.isNotBlank() && editedUrl != serverUrl) {
+                if (urlInvalid) Text("Bitte eine Adresse wie http://10.0.5.5:50230 eingeben.", color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = { urlInvalid = !app.setServerUrl(editedUrl) }, enabled = editedUrl.isNotBlank() && editedUrl != serverUrl) {
                     Text("Übernehmen")
                 }
                 if (account != null) {

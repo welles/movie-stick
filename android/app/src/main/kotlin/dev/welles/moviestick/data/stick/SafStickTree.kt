@@ -27,7 +27,10 @@ class SafStickNode(
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
             Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED,
         )
-        return resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+        // A null cursor means the stick is gone (the provider returns null instead of throwing): an error, not an
+        // empty folder, or a stick pulled out mid-scan would be indexed as partly empty.
+        val cursor = resolver.query(childrenUri, projection, null, null, null) ?: throw java.io.IOException("$name is not reachable")
+        return cursor.use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
                     add(
@@ -42,7 +45,7 @@ class SafStickNode(
                     )
                 }
             }
-        } ?: emptyList()
+        }
     }
 
     override fun readText(): String =
@@ -78,7 +81,13 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
         val uri = existing?.documentUri
             ?: DocumentsContract.createDocument(resolver, (parent as SafStickNode).documentUri, "application/json", name)
             ?: error("Cannot create $name")
-        resolver.openOutputStream(uri, "wt")?.use { it.write(text.encodeToByteArray()) } ?: error("Cannot write $name")
+        try {
+            resolver.openOutputStream(uri, "wt")?.use { it.write(text.encodeToByteArray()) } ?: error("Cannot write $name")
+        } catch (e: Exception) {
+            // No empty file left behind (a full stick, pulled out while writing).
+            if (existing == null) runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            throw e
+        }
         return node(uri, name, "application/json")
     }
 

@@ -53,7 +53,9 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
                 val session = container.session
                 val start = container.api.startQuickConnect(QuickConnectStartRequest(session.deviceId, session.deviceName))
                 _state.value = State.QuickConnect(start.code)
-                while (true) {
+                // As long as the server keeps the code (10 min), not forever if it stays unreachable.
+                val until = System.currentTimeMillis() + 10 * 60_000
+                while (System.currentTimeMillis() < until) {
                     delay(2_000)
                     val state = try {
                         container.api.quickConnectState(start.id)
@@ -70,6 +72,7 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
                         "expired" -> return@launch run { _state.value = State.QuickConnectExpired }
                     }
                 }
+                _state.value = State.QuickConnectExpired
             } catch (e: ApiException) {
                 _state.value = State.Failed(e.message)
             }
@@ -77,9 +80,11 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun cancelQuickConnect() {
+        val wasPolling = polling?.isActive == true
         polling?.cancel()
         polling = null
-        if (_state.value is State.QuickConnect || _state.value == State.QuickConnectExpired) _state.value = State.Idle
+        val state = _state.value
+        if (state is State.QuickConnect || state == State.QuickConnectExpired || (wasPolling && state == State.Busy)) _state.value = State.Idle
     }
 
     /** A fresh start when the login is opened again: no old error. */
