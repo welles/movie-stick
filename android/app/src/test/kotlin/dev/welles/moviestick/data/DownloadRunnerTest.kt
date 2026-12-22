@@ -60,7 +60,8 @@ class DownloadRunnerTest {
 
         override suspend fun isReachable(timeoutMillis: Long) = reachable
         override suspend fun jobs() = jobList.toList()
-        override suspend fun variantItem(variantId: String) = fileErrors[variantId]?.let { throw it } ?: items.getValue(variantId)
+        var onVariantGone: () -> Unit = {}
+        override suspend fun variantItem(variantId: String) = fileErrors[variantId]?.let { onVariantGone(); throw it } ?: items.getValue(variantId)
         override suspend fun <T> variantFile(variantId: String, offset: Long, block: suspend (Boolean, ChunkReader) -> T): T {
             fileErrors[variantId]?.let { throw it }
             val bytes = files.getValue(variantId).copyOfRange(offset.toInt(), files.getValue(variantId).size)
@@ -111,9 +112,13 @@ class DownloadRunnerTest {
         override val state = MutableStateFlow<StickState>(StickState.Reading)
         var stickId = "stick"
         var scanWorks = true
+        var scans = 0
+        override var lastRead = 0L
         override suspend fun scan(): Boolean {
+            scans++
             if (!scanWorks) return false
             state.value = if (present) StickState.Ready(StickIndexer.index(root, stickId), free, null, false) else StickState.Missing
+            if (present) lastRead = now
             return true
         }
         override fun refresh() = Unit
@@ -283,6 +288,8 @@ class DownloadRunnerTest {
         // Another, empty stick (or the folder deleted): Alpha can be chosen again.
         stick.root.children().toList().forEach { stick.root.remove(it as MemoryNode) }
         stick.stickId = "other"
+        // The app reads a new stick by itself.
+        stick.scan()
         runner.run()
         assertEquals(listOf("a"), api.removed)
     }
@@ -293,6 +300,7 @@ class DownloadRunnerTest {
         runner.run()
         stick.root.remove(stick.root.at("Filme")!!)
         stick.scanWorks = false
+        now += DownloadRunner.SCAN_INTERVAL
         runner.run()
         assertTrue(api.removed.isEmpty())
     }
@@ -385,5 +393,43 @@ class DownloadRunnerTest {
         stick.free = 100L * 1024 * 1024 * 1024
         runner.run()
         assertEquals(listOf("ja"), api.confirmed)
+    }
+
+    @Test
+    fun pollsWithNothingToTransferDoNotReadTheStickEachTime() = runTest {
+        api.add("b", "Beta", state = "transcoding")
+        runner.run(keepWaiting = { true })
+        val first = stick.scans
+        repeat(5) {
+            now += 30_000
+            runner.run(keepWaiting = { true })
+        }
+        assertEquals(first, stick.scans)
+        now += DownloadRunner.SCAN_INTERVAL
+        runner.run(keepWaiting = { true })
+        assertEquals(first + 1, stick.scans)
+    }
+
+    @Test
+    fun aFileGoneFromTheCacheIsWaitedFor() = runTest {
+        api.add("a", "Alpha")
+        api.fileErrors["va"] = ApiException("gone", "weg", 404)
+        // The server queues it again.
+        api.onVariantGone = { api.jobList.replaceAll { if (it.id == "ja") it.copy(state = "queued") else it } }
+        assertEquals(RunResult.DONE, runner.run())
+        assertEquals(listOf(30.seconds), trigger.laters)
+    }
+
+    @Test
+    fun aCancelledTitleThatDidNotFitNoLongerKeepsTheStickFull() = runTest {
+        api.add("a", "Alpha", size = 2_000_000)
+        api.add("b", "Beta", size = 1_000)
+        stick.free = 64L * 1024 * 1024 + 500_000
+        runner.run()
+        assertEquals(listOf("jb"), api.confirmed)
+        assertEquals(DownloadRunner.FULL, runner.status.value.paused)
+        runner.cancel(api.jobList.first { it.id == "ja" }) { api.jobList.removeAll { it.id == "ja" } }
+        runner.run()
+        assertNull(runner.status.value.paused)
     }
 }

@@ -133,18 +133,24 @@ class DownloadRunner(
             // Coming home starts a run (home check); this only covers a missed one, and only with something to do.
             return missed(15.minutes, keepWaiting, onlyWithOpenJobs = true)
         }
-        val fresh = stick.scan()
+        var jobs = try {
+            fetchJobs()
+        } catch (e: ApiException) {
+            return if (e.needsLogin) RunResult.DONE else missed(1.minutes, keepWaiting)
+        }
+        // Reading the whole stick takes a while (every json over USB): only with something to transfer, without a
+        // known stick, or every few minutes for the report and the leftovers, not on every poll while files are made.
+        val transferable = jobs.any { it.state == "ready" && it.id !in cancelled && it.id !in _status.value.failed }
+        val needScan = transferable || stick.state.value !is StickState.Ready || clock() - stick.lastRead >= SCAN_INTERVAL
+        if (needScan) stick.scan()
+        // Content read recently (by this run or the app, e.g. a new stick): good for the report and the leftovers.
+        val fresh = stick.lastRead > 0 && clock() - stick.lastRead < SCAN_INTERVAL
         val ready = when (val state = stick.state.value) {
             is StickState.Ready -> state
             StickState.NotWritable -> return done(NOT_WRITABLE)
             StickState.Unreadable -> return done(UNREADABLE)
             // Plugging the stick in starts the next run.
             else -> return done(INSERT)
-        }
-        var jobs = try {
-            fetchJobs()
-        } catch (e: ApiException) {
-            return if (e.needsLogin) RunResult.DONE else missed(1.minutes, keepWaiting)
         }
         // Only fresh content tells what is missing; the last known one may lack newer titles.
         if (fresh) {
@@ -164,11 +170,14 @@ class DownloadRunner(
         val corrupt = mutableSetOf<String>()
         // Titles that did not fit stay skipped while the free space has not grown (no attempt every poll).
         val free = stick.freeBytes()
+        // Only jobs still waiting for their transfer (not cancelled or gone meanwhile) keep the stick "full".
+        tooBig.keys.retainAll(jobs.filter { it.state == "ready" && it.id !in cancelled }.map { it.id }.toSet())
         val stillFull = tooBig.filter { (_, freeThen) -> free != null && free <= freeThen }.keys
         tooBig.keys.retainAll(stillFull)
         skip += stillFull
         var full = stillFull.isNotEmpty()
         while (true) {
+            var wrote = true
             val excluded = skip + _status.value.failed.keys + cancelled
             val next = DownloadPlan.next(jobs, excluded) ?: break
             val title = DownloadPlan.title(next)
@@ -196,9 +205,10 @@ class DownloadRunner(
                         return missed(1.minutes, keepWaiting)
                     }
                     // Gone from the cache meanwhile: the server makes it again.
+                    // The server makes it again, so the jobs are fetched again (it counts as queued then).
                     e.status == 404 || e.status == 409 -> {
                         skip += next.id
-                        continue
+                        wrote = false
                     }
                     else -> fail(next.id, e.message).also { skip += next.id }
                 }
@@ -207,7 +217,7 @@ class DownloadRunner(
                 full = true
                 skip += next.id
                 stick.freeBytes()?.let { tooBig[next.id] = it }
-                continue
+                wrote = false
             } catch (e: DownloadCancelledException) {
                 skip += next.id
             } catch (e: DownloadCorruptException) {
@@ -231,7 +241,8 @@ class DownloadRunner(
                 // this title, so it goes on by itself once there is space.
                 if (isNoSpace(e)) full = true else fail(next.id, "Ließ sich nicht auf den Stick schreiben.")
             }
-            stick.scan()
+            // The library shows a new title; nothing written, nothing to read again.
+            if (wrote) stick.scan()
             jobs = try {
                 fetchJobs()
             } catch (e: ApiException) {
@@ -326,6 +337,8 @@ class DownloadRunner(
         /** How long a pause that only an event ends keeps the job list from starting runs. */
         const val BLOCKING_PAUSE = 5 * 60 * 1000L
         const val MAX_MISSES = 10
+        /** How often a run without anything to transfer reads the stick (report, leftovers). */
+        const val SCAN_INTERVAL = 10 * 60 * 1000L
         /** How long after the server last answered a miss counts as a gap. */
         const val GAP_WINDOW = 10 * 60 * 1000L
         /** A write failing with less free than this counts as a full stick. */

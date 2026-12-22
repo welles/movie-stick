@@ -117,6 +117,10 @@ class StickRepository(
         }
     }
 
+    @Volatile
+    override var lastRead = 0L
+        private set
+
     override suspend fun scan(): Boolean = scanning.withLock { scanSafely() }
 
     /** A stick can vanish or refuse writing at any moment (pulled out, write-protected, full): then it counts as
@@ -124,6 +128,7 @@ class StickRepository(
     private suspend fun scanSafely(): Boolean {
         try {
             scanUnsafe()
+            lastRead = System.currentTimeMillis()
             return true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
