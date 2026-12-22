@@ -137,11 +137,12 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE }}
+          # A re-run of an older commit pushes its sha tag again, but does not move main and latest back.
           tags: |
-            type=ref,event=branch
+            type=ref,event=branch,enable=${{ github.run_attempt == 1 }}
             type=ref,event=pr
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.run_attempt == 1 && github.ref == 'refs/heads/main' }}
       - uses: docker/build-push-action@v6
         with:
           context: .
