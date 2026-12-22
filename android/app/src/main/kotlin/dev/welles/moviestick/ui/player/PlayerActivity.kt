@@ -69,7 +69,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        playback?.visible = true
+        playback?.shown()
     }
 
     override fun onStop() {
