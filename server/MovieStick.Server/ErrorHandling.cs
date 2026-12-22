@@ -2,13 +2,14 @@ using Microsoft.EntityFrameworkCore;
 using MovieStick.Server.Auth;
 using MovieStick.Server.Data;
 using MovieStick.Server.Jellyfin;
+using MovieStick.Server.Jobs;
 
 namespace MovieStick.Server;
 
 /// <summary>Turns Jellyfin failures into API errors the app understands.</summary>
 internal sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorHandlingMiddleware> logger)
 {
-    public async Task InvokeAsync(HttpContext context, MovieStickDb db)
+    public async Task InvokeAsync(HttpContext context, MovieStickDb db, TranscodeQueue queue)
     {
         try
         {
@@ -23,6 +24,7 @@ internal sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<Erro
                 logger.LogInformation("Jellyfin ended the session of device {Device} ({User}); logging it out", current.Device.Name, current.Device.JellyfinUserName);
                 // Only this login: a new login of the same installation in the meantime has its own Jellyfin token.
                 await db.Devices.Where(d => d.Id == current.Device.Id && d.JellyfinToken == current.Device.JellyfinToken).ExecuteDeleteAsync();
+                await queue.DropUnwantedAsync(db);
             }
             context.Response.Clear();
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;

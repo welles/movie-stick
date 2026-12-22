@@ -285,6 +285,20 @@ public class JobTests
     }
 
     [Fact]
+    public async Task LogoutDropsFilesNobodyWaitsFor()
+    {
+        using var app = await AppAsync();
+        var client = await app.LoggedInClientAsync();
+        await ChooseAsync(client, FakeJellyfin.Season1Id);
+        await client.PostAsync("/api/auth/logout", null);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MovieStickDb>();
+        Assert.Empty(db.Jobs);
+        Assert.DoesNotContain(db.Variants, v => v.State != VariantState.Ready);
+    }
+
+    [Fact]
     public void QueueTakesTurnsBetweenDevices()
     {
         var waiting = new List<(string, string, long)>

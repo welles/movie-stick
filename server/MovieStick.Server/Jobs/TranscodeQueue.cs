@@ -23,6 +23,17 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
 
     public double? ProgressOf(string variantId) => progress.TryGetValue(variantId, out var value) ? value : null;
 
+    /// <summary>After jobs went away (cancel, logout, account change): drops files that were not made yet and that no
+    /// job points to, and stops the running transcode if no device waits for it any more.</summary>
+    public async Task DropUnwantedAsync(MovieStickDb db)
+    {
+        await db.Variants.Where(v => v.State != VariantState.Ready && !v.Jobs.Any()).ExecuteDeleteAsync(CancellationToken.None);
+        string? current;
+        lock (runningLock) current = running?.VariantId;
+        if (current is not null && !await db.Jobs.AnyAsync(j => j.VariantId == current && j.State == JobState.Active))
+            CancelIfRunning(current);
+    }
+
     /// <summary>Stops the running transcode of a file nobody wants any more.</summary>
     public void CancelIfRunning(string variantId)
     {
@@ -163,7 +174,6 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
             await db.SaveChangesAsync(CancellationToken.None);
             logger.LogInformation("Ready: {Title}, {Megabytes:0} MB{Copied}{Capped}", variant.Title, result.SizeBytes / 1e6,
                 result.CopiedVideo ? ", video copied" : "", result.Capped ? ", capped" : "");
-            await cleaner.EvictAsync(CancellationToken.None);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -198,6 +208,16 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
         {
             lock (runningLock) running = null;
             progress.TryRemove(variantId, out _);
+        }
+
+        // Outside the transcode's error handling: a failure while removing other files must not cost this one.
+        try
+        {
+            await cleaner.EvictAsync(CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Cleaning up the cache failed");
         }
     }
 
