@@ -249,16 +249,25 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
     /// chosen), read with the session of a device that waits for it. If Jellyfin cannot tell, the stored ones stay.</summary>
     private async Task RefreshSourceAsync(IServiceProvider services, MovieStickDb db, string variantId, CancellationToken ct)
     {
-        var waiting = await db.Jobs.Where(j => j.VariantId == variantId && j.State == JobState.Active)
+        // Every waiting device in turn: one whose Jellyfin session ended does not keep the others from telling.
+        var devices = await db.Jobs.Where(j => j.VariantId == variantId && j.State == JobState.Active)
+            .OrderBy(j => j.Sequence)
             .Select(j => new { j.Variant!.ItemId, j.Device!.Id, j.Device.Name, j.Device.JellyfinToken, j.Device.JellyfinUserId })
-            .FirstOrDefaultAsync(ct);
-        if (waiting is null) return;
+            .ToListAsync(ct);
+        foreach (var waiting in devices)
+        {
+            if (await TryRefreshAsync(services, db, variantId, waiting.ItemId, new JellyfinDevice(waiting.Id, waiting.Name, waiting.JellyfinToken), waiting.JellyfinUserId, ct))
+                return;
+        }
+    }
+
+    private async Task<bool> TryRefreshAsync(IServiceProvider services, MovieStickDb db, string variantId, string itemId, JellyfinDevice device, string userId, CancellationToken ct)
+    {
         try
         {
             var jellyfin = services.GetRequiredService<JellyfinClient>();
-            var item = await jellyfin.GetItemWithMediaAsync(
-                new JellyfinDevice(waiting.Id, waiting.Name, waiting.JellyfinToken), waiting.JellyfinUserId, waiting.ItemId, ct);
-            if (item?.Path is not { Length: > 0 } path) return;
+            var item = await jellyfin.GetItemWithMediaAsync(device, userId, itemId, ct);
+            if (item?.Path is not { Length: > 0 } path) return false;
             var metadata = ItemMetadata.From(item);
             var json = System.Text.Json.JsonSerializer.Serialize(metadata, Json);
             await db.Variants.Where(v => v.Id == variantId && v.State == VariantState.Queued).ExecuteUpdateAsync(v => v
@@ -267,10 +276,18 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
                 .SetProperty(x => x.OriginalLanguage, item.OriginalLanguage)
                 .SetProperty(x => x.RuntimeSeconds, metadata.RuntimeSeconds)
                 .SetProperty(x => x.MetadataJson, json), ct);
+            return true;
         }
-        catch (Exception e) when (e is JellyfinUnauthorizedException or JellyfinUnavailableException)
+        catch (JellyfinUnauthorizedException)
         {
+            logger.LogInformation("Jellyfin no longer accepts device {Device}; trying the next one for {Variant}", device.DeviceName, variantId);
+            return false;
+        }
+        catch (JellyfinUnavailableException e)
+        {
+            // Jellyfin itself is down: the others would not get an answer either; the stored path stays.
             logger.LogInformation("Jellyfin could not refresh {Variant}: {Message}; using the stored path", variantId, e.Message);
+            return true;
         }
     }
 
