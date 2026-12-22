@@ -71,7 +71,40 @@ public class TranscodePlanTests
     public void SurroundIsFoldedDownWithTheCentre()
     {
         var plan = Plan(Media("h264", 1920, 1080, 10_000_000_000));
-        Assert.Contains(plan.Arguments, a => a.StartsWith("pan=stereo|c0=0.7*c2", StringComparison.Ordinal));
+        Assert.Contains(plan.Arguments, a => a.StartsWith("pan=stereo|c0=0.45*c2", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("h264", "yuv420p10le", false)] // 10-bit H.264: the iGPU cannot decode it
+    [InlineData("h264", "yuv444p", false)]
+    [InlineData("hevc", "yuv420p10le", true)]
+    [InlineData("av1", "yuv420p", true)]
+    public void DecodesOnTheGpuOnlyWhatItCan(string codec, string pixelFormat, bool gpu)
+    {
+        var plan = Plan(Media(codec, 1920, 1080, 10_000_000_000, pixelFormat: pixelFormat));
+        Assert.Equal(gpu, plan.Arguments.Contains("-hwaccel"));
+        Assert.Equal(!gpu, plan.Arguments.Any(a => a.Contains("hwupload", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void DownmixCannotClip()
+    {
+        foreach (var channels in new[] { 6, 8 })
+        {
+            var filter = TranscodePlan.DownmixFilter(channels)!;
+            var left = filter.Split('|')[1][3..];
+            var sum = left.Split('+').Sum(term => double.Parse(term.Split('*')[0], System.Globalization.CultureInfo.InvariantCulture));
+            Assert.InRange(sum, 0.95, 1.0);
+        }
+    }
+
+    [Fact]
+    public void VideoDurationComesFromTheMatroskaTag()
+    {
+        var json = """{"streams":[{"index":0,"codec_type":"video","codec_name":"h264","tags":{"DURATION":"01:02:03.500000000"}},{"index":1,"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"3800.0","size":"100"}}""";
+        var media = System.Text.Json.JsonSerializer.Deserialize<FfprobeOutput>(json)!.ToMediaInfo();
+        Assert.Equal(3723.5, media.VideoDurationSeconds, 3);
+        Assert.Equal(3800, media.DurationSeconds);
     }
 
     [Theory]

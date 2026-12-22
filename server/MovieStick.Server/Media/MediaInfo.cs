@@ -8,6 +8,10 @@ public sealed record MediaInfo(double DurationSeconds, long SizeBytes, IReadOnly
 {
     public MediaStream? MainVideo => Streams.FirstOrDefault(s => s.Type == "video" && !s.AttachedPicture);
 
+    /// <summary>Length of the main video; the container's duration is the longest track, which may be one that is
+    /// not taken over (e.g. an audio track that runs on).</summary>
+    public double VideoDurationSeconds => MainVideo?.DurationSeconds ?? DurationSeconds;
+
     /// <summary>Average bit rate of the whole file in bit/s (from size and duration, not from metadata).</summary>
     public double AverageBitRate => DurationSeconds > 0 ? SizeBytes * 8 / DurationSeconds : 0;
 }
@@ -28,7 +32,8 @@ public sealed record MediaStream(
     string? ColorTransfer = null,
     int? Channels = null,
     // Number of frames or subtitle events from the muxer's statistics tags (mkvmerge), if present.
-    long? FrameCount = null)
+    long? FrameCount = null,
+    double? DurationSeconds = null)
 {
     private static readonly HashSet<string> TextSubtitleCodecs = ["subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"];
     private static readonly HashSet<string> BitmapSubtitleCodecs = ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"];
@@ -71,6 +76,7 @@ internal sealed class FfprobeStream
     [JsonPropertyName("pix_fmt")] public string? PixelFormat { get; set; }
     [JsonPropertyName("color_transfer")] public string? ColorTransfer { get; set; }
     [JsonPropertyName("channels")] public int? Channels { get; set; }
+    [JsonPropertyName("duration")] public string? Duration { get; set; }
     [JsonPropertyName("disposition")] public Dictionary<string, int>? Disposition { get; set; }
     [JsonPropertyName("tags")] public Dictionary<string, string>? Tags { get; set; }
 
@@ -95,6 +101,20 @@ internal sealed class FfprobeStream
             PixelFormat,
             ColorTransfer,
             Channels,
-            long.TryParse(frames, CultureInfo.InvariantCulture, out var count) ? count : null);
+            long.TryParse(frames, CultureInfo.InvariantCulture, out var count) ? count : null,
+            ParseDuration(Duration, Tag("DURATION")));
+    }
+
+    /// <summary>The stream's duration in seconds (MP4 and others), or Matroska's DURATION tag ("01:55:12.345000000").</summary>
+    private static double? ParseDuration(string? seconds, string? tag)
+    {
+        if (double.TryParse(seconds, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value > 0) return value;
+        if (tag is null) return null;
+        var parts = tag.Split(':');
+        if (parts.Length != 3) return null;
+        return int.TryParse(parts[0], CultureInfo.InvariantCulture, out var h) && int.TryParse(parts[1], CultureInfo.InvariantCulture, out var m)
+            && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var s)
+            ? h * 3600 + m * 60 + s
+            : null;
     }
 }

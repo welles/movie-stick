@@ -194,10 +194,72 @@ public class JobTests
         await app.Queue.WaitUntilIdleAsync(Wait);
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MovieStickDb>();
-        var variant = db.Variants.Single();
-        Assert.Equal(FakeJellyfin.SecondMovieId, variant.ItemId);
-        Assert.True(File.Exists(variant.FilePath));
-        Assert.Null(db.Jobs.Single(j => j.ItemId == FakeJellyfin.MovieId).VariantId);
+        var second = db.Variants.Single(v => v.ItemId == FakeJellyfin.SecondMovieId);
+        Assert.True(File.Exists(second.FilePath));
+        // The first keeps its variant (for its name in the job list), without file.
+        var firstVariant = db.Variants.Single(v => v.ItemId == FakeJellyfin.MovieId);
+        Assert.Equal(VariantState.Queued, firstVariant.State);
+        Assert.Null(firstVariant.FilePath);
+        Assert.Single(Directory.GetFiles(Path.Combine(app.CachePath, "files")));
+        var listed = (await JobsAsync(client)).Single(j => j!["itemId"]!.GetValue<string>() == FakeJellyfin.MovieId)!;
+        Assert.Equal(("downloaded", "Das Boot"), (listed["state"]!.GetValue<string>(), listed["name"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task LostFileIsMadeAgain()
+    {
+        using var app = await AppAsync();
+        var client = await app.LoggedInClientAsync();
+        await ChooseAsync(client, FakeJellyfin.MovieId);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        var variantId = (await JobsAsync(client)).Single()!["variantId"]!.GetValue<string>();
+        foreach (var file in Directory.GetFiles(Path.Combine(app.CachePath, "files"))) File.Delete(file);
+
+        var response = await client.GetAsync($"/api/variants/{variantId}/file");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/variants/{variantId}/file")).StatusCode);
+    }
+
+    [Fact]
+    public async Task UnexpectedErrorFailsTheFileInsteadOfLeavingItStuck()
+    {
+        var app = new TestApp { FfprobePath = "/nonexistent/ffprobe" };
+        using var _ = app;
+        app.Jellyfin.MediaPath = await TestMedia.MovieAsync();
+        var client = await app.LoggedInClientAsync();
+        await ChooseAsync(client, FakeJellyfin.MovieId);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        var job = (await JobsAsync(client)).Single()!;
+        Assert.Equal("failed", job["state"]!.GetValue<string>());
+        Assert.False(string.IsNullOrEmpty(job["error"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task DoubleTapCreatesOneJob()
+    {
+        using var app = await AppAsync();
+        var tablet = await app.LoggedInClientAsync("tablet");
+        var phone = await app.LoggedInClientAsync("phone");
+        var responses = await Task.WhenAll(
+            ChooseAsync(tablet, FakeJellyfin.CollectionId), ChooseAsync(tablet, FakeJellyfin.CollectionId),
+            ChooseAsync(phone, FakeJellyfin.CollectionId), ChooseAsync(phone, FakeJellyfin.CollectionId));
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        Assert.Equal(2, (await JobsAsync(tablet)).Count);
+        Assert.Equal(2, (await JobsAsync(phone)).Count);
+        using var scope = app.Services.CreateScope();
+        Assert.Equal(2, scope.ServiceProvider.GetRequiredService<MovieStickDb>().Variants.Count());
+    }
+
+    [Fact]
+    public async Task InvalidRequestsAreRejected()
+    {
+        using var app = await AppAsync();
+        var client = await app.LoggedInClientAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await ChooseAsync(client, "x&Recursive=true")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/jobs/estimate?itemId=nope&quality=small&languages=de")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/stick/removed", new { })).StatusCode);
+        Assert.DoesNotContain(app.Jellyfin.Requests, r => r.PathAndQuery.Contains("Recursive=true&Fields"));
     }
 
     [Fact]

@@ -77,7 +77,8 @@ namespace MovieStick.Server.Data.Migrations
             migrationBuilder.CreateIndex(
                 name: "IX_jobs_DeviceId_ItemId",
                 table: "jobs",
-                columns: new[] { "DeviceId", "ItemId" });
+                columns: new[] { "DeviceId", "ItemId" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_jobs_VariantId",

@@ -1,17 +1,14 @@
-using System.Text.RegularExpressions;
 using MovieStick.Server.Auth;
 using MovieStick.Server.Jellyfin;
 
 namespace MovieStick.Server.Library;
 
 /// <summary>The catalog the device's Jellyfin account sees: movies, series with seasons, collections (spec 3.2).</summary>
-internal static partial class LibraryEndpoints
+internal static class LibraryEndpoints
 {
     private const int DefaultLimit = 100;
     private const int MaxLimit = 300;
 
-    [GeneratedRegex(@"\A[0-9a-f]{32}\z")]
-    private static partial Regex ItemIdPattern();
 
     public static void MapLibraryEndpoints(this IEndpointRouteBuilder app)
     {
@@ -28,7 +25,7 @@ internal static partial class LibraryEndpoints
 
         library.MapGet("/items/{id}", async (string id, HttpContext context, JellyfinClient jellyfin, CancellationToken ct) =>
         {
-            if (!ItemIdPattern().IsMatch(id)) return NotFound();
+            if (!JellyfinIds.IsValid(id)) return NotFound();
             var device = context.Device();
             var item = await jellyfin.GetItemAsync(device.Jellyfin, device.UserId, id, ct);
             return item is null ? NotFound() : Results.Ok(ItemDetails.From(item));
@@ -36,7 +33,7 @@ internal static partial class LibraryEndpoints
 
         library.MapGet("/shows/{id}/seasons", async (string id, HttpContext context, JellyfinClient jellyfin, CancellationToken ct) =>
         {
-            if (!ItemIdPattern().IsMatch(id)) return NotFound();
+            if (!JellyfinIds.IsValid(id)) return NotFound();
             var device = context.Device();
             var series = await jellyfin.GetItemAsync(device.Jellyfin, device.UserId, id, ct);
             if (series is not { Type: "Series" }) return NotFound();
@@ -59,7 +56,7 @@ internal static partial class LibraryEndpoints
 
         library.MapGet("/collections/{id}", async (string id, HttpContext context, JellyfinClient jellyfin, CancellationToken ct) =>
         {
-            if (!ItemIdPattern().IsMatch(id)) return NotFound();
+            if (!JellyfinIds.IsValid(id)) return NotFound();
             var device = context.Device();
             var collection = await jellyfin.GetItemAsync(device.Jellyfin, device.UserId, id, ct);
             if (collection is not { Type: "BoxSet" }) return NotFound();
@@ -73,8 +70,8 @@ internal static partial class LibraryEndpoints
         library.MapGet("/items/{id}/image", async (string id, HttpContext context, ImageCache images, string? type, int? maxWidth, string? tag, CancellationToken ct) =>
         {
             type ??= "Primary";
-            if (!ItemIdPattern().IsMatch(id) || !ImageCache.Types.Contains(type)) return NotFound();
-            if (tag is not null && !ItemIdPattern().IsMatch(tag)) return NotFound();
+            if (!JellyfinIds.IsValid(id) || !ImageCache.Types.Contains(type)) return NotFound();
+            if (tag is not null && !JellyfinIds.IsValid(tag)) return NotFound();
             // Widths in steps of 100 px, so the cache does not fill with nearly identical sizes.
             var width = Math.Min((int)Math.Ceiling(Math.Clamp(maxWidth ?? 400, 1, 1920) / 100.0) * 100, 1920);
 

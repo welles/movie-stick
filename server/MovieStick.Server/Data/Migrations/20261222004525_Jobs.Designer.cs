@@ -11,7 +11,7 @@ using MovieStick.Server.Data;
 namespace MovieStick.Server.Data.Migrations
 {
     [DbContext(typeof(MovieStickDb))]
-    [Migration("20261222002449_Jobs")]
+    [Migration("20261222004525_Jobs")]
     partial class Jobs
     {
         /// <inheritdoc />
@@ -109,7 +109,8 @@ namespace MovieStick.Server.Data.Migrations
 
                     b.HasIndex("VariantId");
 
-                    b.HasIndex("DeviceId", "ItemId");
+                    b.HasIndex("DeviceId", "ItemId")
+                        .IsUnique();
 
                     b.ToTable("jobs", (string)null);
                 });

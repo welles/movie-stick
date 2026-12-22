@@ -19,9 +19,17 @@ public sealed class MediaProbe(IOptions<MovieStickOptions> options)
             start.ArgumentList.Add(arg);
 
         using var process = Process.Start(start) ?? throw new MediaException("ffprobe could not be started.");
-        var output = process.StandardOutput.ReadToEndAsync(ct);
-        var error = process.StandardError.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct);
+        var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        try
+        {
+            await process.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            throw;
+        }
         if (process.ExitCode != 0)
             throw new MediaException($"ffprobe failed for {path}: {(await error).Trim()}");
 
