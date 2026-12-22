@@ -22,6 +22,8 @@ interface DownloadStick {
 interface DownloadTrigger {
     fun now()
     fun later(delay: Duration)
+    /** Whether the last job list had open jobs (stored). */
+    var openJobs: Boolean
 }
 
 /** The login, as the download runs need it (implemented by the session store). */

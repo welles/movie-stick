@@ -128,6 +128,7 @@ class DownloadRunnerTest {
         val laters = mutableListOf<Duration>()
         override fun now() { nows++ }
         override fun later(delay: Duration) { laters += delay }
+        override var openJobs = false
     }
 
     private val session = object : DownloadSession {
@@ -315,5 +316,16 @@ class DownloadRunnerTest {
         stick.fillsUp = false
         runner.run()
         assertEquals(listOf("ja", "jb"), api.confirmed)
+    }
+
+    @Test
+    fun aNewProcessStillKnowsThereAreOpenJobs() = runTest {
+        api.add("b", "Beta", state = "transcoding")
+        runner.run()
+        trigger.laters.clear()
+        // The process died; the next one misses the server once.
+        api.reachable = false
+        DownloadRunner(api, session, stick, trigger, clock = { now }).run()
+        assertEquals(listOf(15.minutes), trigger.laters)
     }
 }

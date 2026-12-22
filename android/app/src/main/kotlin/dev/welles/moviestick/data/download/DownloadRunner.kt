@@ -49,9 +49,13 @@ class DownloadRunner(
     @Volatile
     private var pausedAt = 0L
 
-    /** Whether the last job list had open jobs: only then is it worth looking for the server while away. */
-    @Volatile
-    private var openJobs = false
+    /** Whether the last job list had open jobs: only then is it worth looking for the server while away. Kept by
+     *  the trigger across processes, so a first miss in a new process still knows. */
+    private var openJobs: Boolean
+        get() = scheduler.openJobs
+        set(value) {
+            scheduler.openJobs = value
+        }
 
     /** Server misses in a row. */
     private var misses = 0
