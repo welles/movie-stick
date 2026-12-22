@@ -84,6 +84,9 @@ class AppUpdater(
     private val transferring: () -> Boolean,
     /** A title plays: a finished download waits for "Aktualisieren" instead of ending the film. */
     private val playing: () -> Boolean,
+    /** The app works on the stick (a download run, also one waiting for files, or a deletion): a finished download
+     *  then waits for "Aktualisieren" instead of interrupting it. */
+    private val busy: () -> Boolean = { false },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val http = HttpClient(io.ktor.client.engine.okhttp.OkHttp) {
@@ -144,7 +147,10 @@ class AppUpdater(
             return
         }
         if (s is UpdateState.Downloading || s is UpdateState.Ready) return
+        // Only right after the permission screen: days later an update must not install itself without a tap.
         val pendingVersion = prefs.getInt(KEY_AFTER_PERMISSION, 0)
+            .takeIf { System.currentTimeMillis() - prefs.getLong(KEY_AFTER_PERMISSION_AT, 0) < RESUME_WITHIN_MS } ?: 0
+        if (pendingVersion == 0) prefs.edit { remove(KEY_AFTER_PERMISSION) }
         if (pendingVersion != 0) {
             prefs.edit { remove(KEY_AFTER_PERMISSION) }
             if (canInstall()) {
@@ -180,7 +186,7 @@ class AppUpdater(
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
             }.isSuccess
-            if (opened) prefs.edit { putInt(KEY_AFTER_PERMISSION, release.versionCode) }
+            if (opened) prefs.edit { putInt(KEY_AFTER_PERMISSION, release.versionCode); putLong(KEY_AFTER_PERMISSION_AT, System.currentTimeMillis()) }
             _state.value = if (opened) UpdateState.NeedsPermission(release)
             else UpdateState.Failed("Installation unbekannter Apps ist nicht erlaubt.", release)
             return
@@ -213,7 +219,7 @@ class AppUpdater(
             readyFile = file
             _state.value = UpdateState.Ready(release)
             // Right on, unless that would end a film or a transfer started meanwhile: then on the next tap.
-            if (!playing() && !transferring()) {
+            if (!playing() && !transferring() && !busy()) {
                 job = null
                 installDownloaded(release, file)
             }
@@ -437,6 +443,9 @@ class AppUpdater(
         const val TAG = "AppUpdate"
         const val APK_NAME = "movie-stick.apk"
         const val KEY_AFTER_PERMISSION = "installAfterPermission"
+        const val KEY_AFTER_PERMISSION_AT = "installAfterPermissionAt"
+        /** How long after opening the permission screen the install goes on by itself. */
+        const val RESUME_WITHIN_MS = 10 * 60_000L
         const val KEY_SESSION = "committedSession"
         const val KEY_SESSION_AT = "committedSessionAt"
         const val KEEP_COMMITTED_MS = 60 * 60 * 1000L

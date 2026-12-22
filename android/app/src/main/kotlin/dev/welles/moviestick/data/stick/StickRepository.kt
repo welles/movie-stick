@@ -194,34 +194,45 @@ class StickRepository(
      *  [StickEraser.delete]. */
     suspend fun deleteTitles(ids: Set<String>, tidy: () -> Boolean = { true }): Int = scanning.withLock {
         withContext(Dispatchers.IO) {
-            val ready = _state.value as? StickState.Ready ?: return@withContext 0
-            val titles = ready.content.titles.filter { it.id in ids }
-            val opened = try {
-                openForWriting()
-            } catch (e: Exception) {
-                null
-            } ?: return@withContext 0
-            val (root, writer) = opened
+            val first = _state.value as? StickState.Ready ?: return@withContext 0
+            val firstTitles = first.content.titles.count { it.id in ids }
             lastRead = 0
             // Asked here, under the lock: a run starting from now on scans first, which waits for this deletion.
             val tidyUp = tidy()
             val deleted = mutableSetOf<String>()
-            try {
-                StickEraser.delete(root, writer, titles, ready.content.titles.map { it.id }.toSet() - ids, deleted, tidyUp)
-            } catch (e: Exception) {
-                // Those deleted before the error still count.
-                android.util.Log.w("StickRepository", "Deleting failed", e)
-            }
-            if (deleted.isNotEmpty()) {
-                val left = ready.content.without(deleted)
+            var now: Set<String>? = null
+            // A second pass for titles still there after the rescan: a title may be on the stick twice (two folders of
+            // one series after a rename), and the index knows only one copy at a time.
+            for (pass in 1..2) {
+                val ready = _state.value as? StickState.Ready ?: break
+                val titles = ready.content.titles.filter { it.id in ids }
+                if (titles.isEmpty()) break
+                val (root, writer) = try {
+                    openForWriting()
+                } catch (e: Exception) {
+                    null
+                } ?: break
+                val deletedNow = mutableSetOf<String>()
+                try {
+                    StickEraser.delete(root, writer, titles, ready.content.titles.map { it.id }.toSet() - ids, deletedNow, tidyUp)
+                } catch (e: Exception) {
+                    // Those deleted before the error still count.
+                    android.util.Log.w("StickRepository", "Deleting failed", e)
+                }
+                deleted += deletedNow
+                if (deletedNow.isEmpty()) break
+                val left = ready.content.without(deletedNow)
                 // Also in the cache: a rescan that fails keeps showing this.
                 runCatching { dao.put(StickIndexEntity(left.stickId, json.encodeToString(StickContent.serializer(), left), System.currentTimeMillis())) }
                 _state.value = ready.copy(content = left, refreshing = true)
+                val read = scanSafely()
+                now = (_state.value as? StickState.Ready)?.takeIf { read && !it.refreshing }?.content?.titles?.map { it.id }?.toSet()
+                if (now == null || ids.none { it in now }) break
             }
-            val read = scanSafely()
-            val now = (_state.value as? StickState.Ready)?.takeIf { read && !it.refreshing }?.content?.titles?.map { it.id }?.toSet()
+            if (deleted.isEmpty()) scanSafely()
             // Read again: what is off the stick now (also titles whose files were already gone). Else what this did.
-            if (now != null) ids.count { it !in now } else ids.size - (titles.size - deleted.size)
+            val current = now ?: (_state.value as? StickState.Ready)?.takeIf { !it.refreshing && lastRead > 0 }?.content?.titles?.map { it.id }?.toSet()
+            if (current != null) ids.count { it !in current } else ids.size - (firstTitles - deleted.size)
         }
     }
 

@@ -39,8 +39,10 @@ class AppContainer(context: Context) {
     val progress = dev.welles.moviestick.data.progress.ProgressRepository(database.progress(), api)
     val trackChoices = dev.welles.moviestick.data.progress.TrackChoices(context)
     /** Whether a player is on screen: a loaded update then waits instead of ending the film. */
-    @Volatile
-    var playerVisible = false
+    /** Players started and not stopped (a quick double tap may start two). */
+    val playersVisible = java.util.concurrent.atomic.AtomicInteger()
+    /** Deletions running on the stick. */
+    private val deletions = java.util.concurrent.atomic.AtomicInteger()
     val updater = dev.welles.moviestick.data.update.AppUpdater(
         context,
         baseUrl = { session.baseUrl },
@@ -48,7 +50,8 @@ class AppContainer(context: Context) {
         // Only release builds update themselves (spec 3.6).
         enabled = !BuildConfig.DEBUG,
         transferring = { downloads.status.value.transfer != null },
-        playing = { playerVisible },
+        playing = { playersVisible.get() > 0 },
+        busy = { downloads.busy || dev.welles.moviestick.data.download.DownloadWorker.waiting.get() || deletions.get() > 0 },
     )
     /** Progress sync requests: one runs at a time, and requests meanwhile make one more run afterwards. */
     private val progressRequests = kotlinx.coroutines.channels.Channel<Boolean>(kotlinx.coroutines.channels.Channel.CONFLATED)
@@ -133,8 +136,13 @@ class AppContainer(context: Context) {
     /** Deletes titles from the stick (spec 3.4); at home the server hears of it right away (a download run reports
      *  titles missing from the stick), away with the next run at home. Returns how many were deleted. */
     suspend fun deleteFromStick(ids: Set<String>): Int {
-        // No tidying of folders while a download run may be about to write into one.
-        val deleted = stick.deleteTitles(ids, tidy = { !downloads.busy })
+        deletions.incrementAndGet()
+        val deleted = try {
+            // No tidying of folders while a download run may be about to write into one.
+            stick.deleteTitles(ids, tidy = { !downloads.busy })
+        } finally {
+            deletions.decrementAndGet()
+        }
         if (deleted > 0 && home.place.value == Place.Home) scheduler.now()
         return deleted
     }
