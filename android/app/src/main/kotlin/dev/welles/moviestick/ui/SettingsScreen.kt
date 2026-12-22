@@ -68,6 +68,7 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
             Text(
                 when (val s = stick) {
                     StickState.NotChosen -> "Kein Stick ausgewählt"
+                    StickState.Reading -> "Stick wird gelesen …"
                     StickState.Missing -> "Stick nicht eingesteckt"
                     StickState.NotWritable -> "Stick schreibgeschützt oder voll"
                     StickState.Unreadable -> "Stick lässt sich nicht lesen"

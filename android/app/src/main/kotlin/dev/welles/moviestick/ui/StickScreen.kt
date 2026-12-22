@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -58,6 +59,7 @@ fun StickScreen(app: AppViewModel, modifier: Modifier = Modifier) {
     val state by app.stick.collectAsStateWithLifecycle()
     when (val stick = state) {
         StickState.NotChosen -> ChooseStick(app, modifier)
+        StickState.Reading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         StickState.Missing -> Message(modifier, "Stick einstecken")
         StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
         StickState.Unreadable -> Message(modifier, "Der Stick lässt sich nicht lesen")

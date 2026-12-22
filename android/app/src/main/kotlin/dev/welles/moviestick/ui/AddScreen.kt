@@ -16,12 +16,13 @@ fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean?, modifier: Mod
     when {
         // The stored login is still being read (start).
         loggedIn == null -> Message(modifier, "")
-        // A Quick Connect wait stays on screen also if one home check fails meanwhile.
-        !loggedIn && login is LoginFlow.State.QuickConnect -> LoginScreen(modifier)
+        // One call site only: a second one would be a new screen whose reset wipes "Der Code ist abgelaufen." or an
+        // error. A Quick Connect wait stays on screen also if one home check fails meanwhile; while it is not yet
+        // known whether at home (just back in the foreground), the form stays, so nothing typed is lost.
+        !loggedIn && (place != Place.Away || login is LoginFlow.State.QuickConnect) -> LoginScreen(modifier)
         place == Place.Away -> Message(modifier, "Nur zu Hause")
-        // Not yet known whether at home (just back in the foreground): the login form stays, so nothing typed is lost.
-        !loggedIn -> LoginScreen(modifier)
         place == Place.Unknown -> Message(modifier, "")
+        stick == StickState.Reading -> Message(modifier, "")
         stick == StickState.NotChosen -> ChooseStick(app, modifier)
         stick == StickState.Missing -> Message(modifier, "Stick einstecken")
         stick == StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
