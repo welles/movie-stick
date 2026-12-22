@@ -12,7 +12,7 @@ class MovieStickApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        container.stick.refresh()
+        // The stick is read in onStart below, right after this.
         // At home or away is checked only while the app is in the foreground (spec 6.1).
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {

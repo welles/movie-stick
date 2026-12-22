@@ -94,6 +94,40 @@ class StickIndexerTest {
     }
 
     @Test
+    fun sameSeriesOrCollectionInTwoFoldersIsOneEntry() {
+        val root = stick().apply {
+            (child("Serien") as MemoryNode).dir("Babylon Berlin (neu)") {
+                file("series.json", """{"jellyfinId":"s9","name":"Babylon Berlin"}""")
+                dir("Staffel 02") {
+                    file("S02E01 - Folge 1.mkv", length = 500)
+                    file("S02E01 - Folge 1.json", item("e21", "Folge 1", "episode", ""","seriesId":"s9","seasonNumber":2,"episodeNumber":1"""))
+                }
+            }
+            (child("Sammlungen") as MemoryNode).dir("Boot Filmreihe 2") {
+                file("collection.json", """{"jellyfinId":"c1","name":"Boot Filmreihe","movieIds":["m1","m1"],"total":2}""")
+            }
+        }
+        val content = StickIndexer.index(root, "s1")
+        assertEquals(1, content.series.size)
+        assertEquals(3, content.episodes("s9").size)
+        assertEquals(1, content.collections.size)
+        assertEquals(listOf("m1", "m2"), content.collections.single().info.movieIds)
+    }
+
+    @Test
+    fun episodeWithBrokenJsonIsIncomplete() {
+        val root = stick().apply {
+            ((child("Serien") as MemoryNode).child("Babylon Berlin") as MemoryNode).child("Staffel 01").let { it as MemoryNode }.apply {
+                file("S01E04 - Folge 4.mkv", length = 500)
+                file("S01E04 - Folge 4.json", "{ broken")
+            }
+        }
+        val content = StickIndexer.index(root, "s1")
+        assertTrue("S01E04 - Folge 4.mkv" in content.incomplete.map { it.name })
+        assertEquals(2, content.episodes("s9").size)
+    }
+
+    @Test
     fun emptyStickIsEmpty() {
         val content = StickIndexer.index(MemoryNode("MovieStick"), "s2")
         assertTrue(content.titles.isEmpty() && content.series.isEmpty() && content.collections.isEmpty())

@@ -31,7 +31,7 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
     private var polling: Job? = null
 
     fun loginWithPassword(username: String, password: String) {
-        if (username.isBlank()) return
+        if (username.isBlank() || _state.value == State.Busy) return
         cancelQuickConnect()
         _state.value = State.Busy
         viewModelScope.launch {
@@ -62,7 +62,11 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
                         if (e.code == "unreachable") continue else throw e
                     }
                     when (state.status) {
-                        "authenticated" -> return@launch done(state.token!!, state.user!!)
+                        "authenticated" -> {
+                            val token = state.token ?: throw ApiException("bad_response", "Die Antwort des Servers ist unverständlich.")
+                            val user = state.user ?: throw ApiException("bad_response", "Die Antwort des Servers ist unverständlich.")
+                            return@launch done(token, user)
+                        }
                         "expired" -> return@launch run { _state.value = State.QuickConnectExpired }
                     }
                 }
@@ -79,7 +83,12 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun done(token: String, user: UserInfo) {
-        container.session.saveLogin(token, Account(user.id, user.name))
+        try {
+            container.session.saveLogin(token, Account(user.id, user.name))
+        } catch (e: java.security.GeneralSecurityException) {
+            _state.value = State.Failed("Die Anmeldung lässt sich auf diesem Gerät nicht sicher speichern.")
+            return
+        }
         container.home.check()
         _state.value = State.Idle
     }

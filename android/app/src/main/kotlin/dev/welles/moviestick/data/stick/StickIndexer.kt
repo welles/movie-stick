@@ -42,8 +42,10 @@ object StickIndexer {
                 val files = season.children()
                 incomplete += partsIn(files)
                 val byBase = files.groupBy { it.name.substringBeforeLast('.') }
+                val parsed = mutableSetOf<String>()
                 files.filter { it.extension == "json" }.forEach { metadata ->
                     val item = read<StickItem>(metadata) ?: return@forEach
+                    parsed += metadata.name.substringBeforeLast('.')
                     val video = byBase[metadata.name.substringBeforeLast('.')]?.firstOrNull { it.extension in videoExtensions }
                     if (video != null) {
                         titles += StickTitle(item, video.uri, null, metadata.uri, video.length)
@@ -53,8 +55,9 @@ object StickIndexer {
                         }
                     }
                 }
+                // Videos without a readable json, like movies.
                 files.filter { it.extension in videoExtensions && !it.name.startsWith(".") }
-                    .filter { video -> byBase[video.name.substringBeforeLast('.')]?.none { it.extension == "json" } != false }
+                    .filter { video -> video.name.substringBeforeLast('.') !in parsed }
                     .forEach { incomplete += IncompleteFile(it.uri, it.name, null, it.lastModified) }
             }
             val id = seriesId ?: return@forEach
@@ -77,8 +80,16 @@ object StickIndexer {
         return StickContent(
             stickId = stickId,
             titles = titles.distinctBy { it.id },
-            series = series.filter { it.info.jellyfinId in seriesWithEpisodes }.sortedBy { it.info.name.lowercase() },
-            collections = collections.filter { c -> c.info.movieIds.any { it in ids } }.sortedBy { it.info.name.lowercase() },
+            // One entry per id, also if two folders hold the same series or collection (renamed in Jellyfin, another
+            // device loaded into the new name): the lists are keyed by id.
+            series = series.filter { it.info.jellyfinId in seriesWithEpisodes }
+                .groupBy { it.info.jellyfinId }
+                .map { (_, same) -> same.first().copy(posterUri = same.firstNotNullOfOrNull { it.posterUri }, seasonPosters = same.fold(emptyMap()) { all, s -> s.seasonPosters + all }) }
+                .sortedBy { it.info.name.lowercase() },
+            collections = collections.filter { c -> c.info.movieIds.any { it in ids } }
+                .distinctBy { it.info.jellyfinId }
+                .map { it.copy(info = it.info.copy(movieIds = it.info.movieIds.distinct())) }
+                .sortedBy { it.info.name.lowercase() },
             incomplete = incomplete,
         )
     }
