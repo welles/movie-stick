@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug builds only: a login for tests in the emulator without a Jellyfin password. -->
+<!-- Debug builds only: a login for tests in the emulator without a Jellyfin password. Only adb (shell, which holds
+     DUMP) may send it, not other apps. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <receiver
             android:name=".DevLoginReceiver"
             android:exported="true"
+            android:permission="android.permission.DUMP"
             tools:ignore="ExportedReceiver"
             xmlns:tools="http://schemas.android.com/tools">
             <intent-filter>

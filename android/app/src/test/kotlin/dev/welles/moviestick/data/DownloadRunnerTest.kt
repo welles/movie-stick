@@ -83,7 +83,8 @@ class DownloadRunnerTest {
             confirmed += jobId
             jobList.replaceAll { if (it.id == jobId) it.copy(state = "downloaded") else it }
         }
-        override suspend fun stickRemoved(itemIds: List<String>) = Unit
+        val removed = mutableListOf<String>()
+        override suspend fun stickRemoved(itemIds: List<String>) { removed += itemIds }
     }
 
     /** Writes fail for names containing [refused] (a name the stick does not take). */
@@ -100,8 +101,12 @@ class DownloadRunnerTest {
         var free: Long? = null
         var refused: String? = null
         override val state = MutableStateFlow<StickState>(StickState.Reading)
-        override suspend fun scan() {
-            state.value = if (present) StickState.Ready(StickIndexer.index(root, "stick"), free, null, false) else StickState.Missing
+        var stickId = "stick"
+        var scanWorks = true
+        override suspend fun scan(): Boolean {
+            if (!scanWorks) return false
+            state.value = if (present) StickState.Ready(StickIndexer.index(root, stickId), free, null, false) else StickState.Missing
+            return true
         }
         override fun refresh() = Unit
         override fun openForWriting(): Pair<StickNode, StickWriter>? = if (present) root to PickyWriter(root, refused) else null
@@ -127,11 +132,18 @@ class DownloadRunnerTest {
         override fun load() = Unit
     }
 
+    private val placements = object : dev.welles.moviestick.data.download.Placements {
+        val map = mutableMapOf<String, String>()
+        override fun stickOf(jobId: String) = map[jobId]
+        override fun put(jobId: String, stickId: String) { map[jobId] = stickId }
+        override fun retain(jobIds: Set<String>) { map.keys.retainAll(jobIds) }
+    }
+
     private var now = 1_000_000_000L
     private val api = FakeApi()
     private val stick = FakeStick()
     private val trigger = FakeTrigger()
-    private val runner = DownloadRunner(api, session, stick, trigger, clock = { now })
+    private val runner = DownloadRunner(api, session, stick, trigger, placements, clock = { now })
 
     @Test
     fun readyFilesGoOnTheStickAndALaterRunWaitsForTheRest() = runTest {
@@ -148,7 +160,8 @@ class DownloadRunnerTest {
     fun aCallerThatKeepsWaitingGetsWaitingAndOnlyAFallback() = runTest {
         api.add("b", "Beta", state = "queued")
         assertEquals(RunResult.WAITING, runner.run(keepWaiting = { true }))
-        assertEquals(listOf(DownloadRunner.WAIT_FALLBACK), trigger.laters)
+        // No later run: it would replace (stop) the running worker.
+        assertTrue(trigger.laters.isEmpty())
     }
 
     @Test
@@ -259,5 +272,32 @@ class DownloadRunnerTest {
         runner.run()
         assertTrue(api.confirmed.isEmpty())
         assertTrue(trigger.laters.isEmpty())
+    }
+
+    @Test
+    fun onlyTitlesMissingFromTheirOwnStickAreReported() = runTest {
+        api.add("a", "Alpha")
+        runner.run()
+        assertEquals("stick", placements.map["ja"])
+        // Another, empty stick: Alpha is still on the first one.
+        val first = stick.root.children().toList()
+        first.forEach { stick.root.remove(it as MemoryNode) }
+        stick.stickId = "other"
+        runner.run()
+        assertTrue(api.removed.isEmpty())
+        // The first stick again, without Alpha (deleted by another device): reported.
+        stick.stickId = "stick"
+        runner.run()
+        assertEquals(listOf("a"), api.removed)
+    }
+
+    @Test
+    fun aFailedScanReportsNothing() = runTest {
+        api.add("a", "Alpha")
+        runner.run()
+        stick.root.remove(stick.root.at("Filme")!!)
+        stick.scanWorks = false
+        runner.run()
+        assertTrue(api.removed.isEmpty())
     }
 }

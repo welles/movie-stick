@@ -9,7 +9,8 @@ import kotlin.time.Duration
 /** The stick, as the download runs need it (implemented by the stick repository). */
 interface DownloadStick {
     val state: StateFlow<StickState>
-    suspend fun scan()
+    /** Reads the stick again; true if that worked (else the state may show the last known content). */
+    suspend fun scan(): Boolean
     fun refresh()
     /** The MovieStick folder and a writer, or null without a stick; throws if the stick cannot be set up. */
     fun openForWriting(): Pair<StickNode, StickWriter>?

@@ -117,13 +117,14 @@ class StickRepository(
         }
     }
 
-    override suspend fun scan() = scanning.withLock { scanSafely() }
+    override suspend fun scan(): Boolean = scanning.withLock { scanSafely() }
 
     /** A stick can vanish or refuse writing at any moment (pulled out, write-protected, full): then it counts as
      *  missing, or keeps its last content, never crashes the app. */
-    private suspend fun scanSafely() {
+    private suspend fun scanSafely(): Boolean {
         try {
             scanUnsafe()
+            return true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -137,6 +138,7 @@ class StickRepository(
                 present -> StickState.Unreadable
                 else -> StickState.Missing
             }
+            return false
         }
     }
 

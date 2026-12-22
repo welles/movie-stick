@@ -114,7 +114,8 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
 
     private suspend fun load(start: Int) {
         val api = container.api
-        val query = search.trim().ifEmpty { null }
+        // The text the list was loaded with: typing before the next search starts must not mix pages.
+        val query = searched.ifEmpty { null }
         try {
             val page: Page<LibraryItem> = when (section) {
                 Section.Movies -> api.movies(query, sort.key, start, PAGE)

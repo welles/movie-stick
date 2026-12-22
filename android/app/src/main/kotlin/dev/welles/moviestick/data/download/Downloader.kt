@@ -120,6 +120,11 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
     ): StickNode {
         val partName = StickIndexer.partName(place.videoName, deviceId)
         var part = place.folder.child(partName)
+        // Only the rest has to fit: what is in the part file already uses its space. Checked before the part is
+        // read back, which takes long for a big file; with nothing missing no space is needed.
+        val missing = item.sizeBytes - (part?.length?.takeIf { it <= item.sizeBytes } ?: 0)
+        val free = freeBytes()
+        if (missing > 0 && free != null && free < missing + SPACE_MARGIN) throw StickFullException()
         val digest = MessageDigest.getInstance("SHA-256")
         var offset = 0L
         if (part != null) {
@@ -142,9 +147,6 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                 digest.reset()
             }
         }
-        // Only the rest has to fit: what is in the part file already uses its space.
-        val free = freeBytes()
-        if (free != null && free < item.sizeBytes - offset + SPACE_MARGIN) throw StickFullException()
         if (part == null) part = writer.createFile(place.folder, partName)
         onProgress(offset, item.sizeBytes)
 

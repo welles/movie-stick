@@ -18,6 +18,8 @@ object StickNames {
     private fun cut(text: String, bytes: Int): String {
         var cut = text
         while (cut.encodeToByteArray().size > bytes) cut = cut.dropLast(1)
+        // No half of a character outside the BMP (an emoji) left at the end.
+        if (cut.isNotEmpty() && cut.last().isHighSurrogate()) cut = cut.dropLast(1)
         return cut.trimEnd('.', ' ')
     }
 
