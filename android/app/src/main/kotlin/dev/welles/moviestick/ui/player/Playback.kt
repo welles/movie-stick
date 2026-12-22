@@ -69,6 +69,8 @@ class Playback(context: Context, private val container: AppContainer, private va
     private val accountId = container.session.account.value?.userId ?: ""
     private var choiceApplied = false
     private var lastSave = 0L
+    /** When someone last jumped (slider, ±10 s): the end of a title only counts as watched once it played on there. */
+    private var seekedAt = 0L
     private var countdownJob: Job? = null
 
     init {
@@ -122,6 +124,7 @@ class Playback(context: Context, private val container: AppContainer, private va
     private fun load(title: StickTitle, startSeconds: Long) {
         cancelCountdown()
         this.title = title
+        seekedAt = 0
         choiceApplied = false
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverrides()
@@ -140,6 +143,7 @@ class Playback(context: Context, private val container: AppContainer, private va
     }
 
     fun seekBy(seconds: Int) {
+        seekedAt = System.currentTimeMillis()
         // Watching the end again: the next episode does not cut it off.
         cancelCountdown()
         if (seconds < 0) player.seekBack() else player.seekForward()
@@ -147,6 +151,7 @@ class Playback(context: Context, private val container: AppContainer, private va
     }
 
     fun seekTo(millis: Long) {
+        seekedAt = System.currentTimeMillis()
         cancelCountdown()
         player.seekTo(millis)
         updateTimes()
@@ -229,12 +234,16 @@ class Playback(context: Context, private val container: AppContainer, private va
 
     /** Stores where playback stands. Started at once, in the app's scope: it survives the screen closing, and saves
      *  queue up in the order they were made. */
-    private fun save(positionMillis: Long = player.currentPosition) {
+    private fun save(positionMillis: Long = player.currentPosition, ended: Boolean = false) {
         val current = title ?: return
         if (player.playbackState == Player.STATE_IDLE && message == null && positionMillis <= 0) return
-        lastSave = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        lastSave = now
         val durationSeconds = (player.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.div(1000))
             ?: current.item.item.runtimeSeconds.toLong()
+        // Jumped into the last tenth (by mistake, to look at the credits): kept as it was until it really played
+        // on there for a while or reached the end.
+        if (!ended && now - seekedAt < SETTLE_MILLIS && positionMillis / 1000 >= durationSeconds * ProgressRules.WATCHED_FRACTION) return
         container.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             container.progress.watched(accountId, current.id, positionMillis.coerceAtLeast(0) / 1000, durationSeconds)
         }
@@ -242,7 +251,7 @@ class Playback(context: Context, private val container: AppContainer, private va
 
     private fun ended() {
         val current = title ?: return
-        save(player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: player.currentPosition)
+        save(player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: player.currentPosition, ended = true)
         val content = (container.stick.state.value as? StickState.Ready)?.content
         val upcoming = content?.let { ProgressRules.nextEpisode(it, current) }
         if (upcoming == null) {
@@ -293,6 +302,7 @@ class Playback(context: Context, private val container: AppContainer, private va
     private companion object {
         const val SEEK_MILLIS = 10_000L
         const val SAVE_EVERY_MILLIS = 10_000L
+        const val SETTLE_MILLIS = 60_000L
         const val COUNTDOWN_SECONDS = 10
         const val STICK_GONE = "Der Stick ist nicht mehr erreichbar. Die Stelle ist gemerkt."
     }

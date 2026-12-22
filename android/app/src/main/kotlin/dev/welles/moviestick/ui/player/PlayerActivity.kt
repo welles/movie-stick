@@ -3,7 +3,6 @@ package dev.welles.moviestick.ui.player
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,7 +16,7 @@ import dev.welles.moviestick.ui.MovieStickTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** The player (spec 6.2, 6.4): full screen, landscape, the screen stays on. */
+/** The player (spec 6.2, 6.4): full screen, landscape, the screen stays on while playing. */
 class PlayerActivity : ComponentActivity() {
     private var playback: Playback? = null
 
@@ -26,7 +25,6 @@ class PlayerActivity : ComponentActivity() {
         val container = (application as MovieStickApp).container
         // Restarted by the system (rare: size changes do not restart it): the title that played last.
         val itemId = savedInstanceState?.getString(EXTRA_ITEM) ?: intent.getStringExtra(EXTRA_ITEM)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())

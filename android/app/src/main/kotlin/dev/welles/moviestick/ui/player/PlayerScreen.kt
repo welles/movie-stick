@@ -87,6 +87,14 @@ fun PlayerScreen(playback: Playback, onClose: () -> Unit) {
         feedbackCount++
     }
 
+    // The screen stays on while a title plays or the next one is about to; paused it may go off (battery away).
+    val view = androidx.compose.ui.platform.LocalView.current
+    val awake = playback.isPlaying || playback.countdown != null
+    androidx.compose.runtime.DisposableEffect(awake) {
+        view.keepScreenOn = awake
+        onDispose { view.keepScreenOn = false }
+    }
+
     if (playback.finished) LaunchedEffect(Unit) { onClose() }
     BackHandler { onClose() }
 
