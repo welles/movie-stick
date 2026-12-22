@@ -11,6 +11,8 @@ interface DownloadStick {
     val state: StateFlow<StickState>
     /** Reads the stick again; true if that worked (else the state may show the last known content). */
     suspend fun scan(): Boolean
+    /** When the stick was last read completely (by anyone), 0 if not yet: the state shows that content then. */
+    val lastRead: Long
     fun refresh()
     /** The MovieStick folder and a writer, or null without a stick; throws if the stick cannot be set up. */
     fun openForWriting(): Pair<StickNode, StickWriter>?

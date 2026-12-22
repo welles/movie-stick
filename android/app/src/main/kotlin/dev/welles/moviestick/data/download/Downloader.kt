@@ -324,7 +324,8 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             }
             val info = CollectionInfo(
                 details.collection.id, details.collection.name, details.collection.overview,
-                details.items.map { it.id }, details.items.size,
+                // Only its movies come on the stick (series in a collection are not chosen with it).
+                details.items.filter { it.type == "movie" }.map { it.id }, details.items.count { it.type == "movie" },
             )
             writer.writeText(folder, "collection.json", json.encodeToString(CollectionInfo.serializer(), info))
             poster(folder, collection.id, writer)
