@@ -54,6 +54,8 @@ class ProgressRulesTest {
         assertNull(ProgressRules.watched(state(600, false), "u", "i", 600, 6000, now))
         // Rewatching only the first seconds of a watched title.
         assertNull(ProgressRules.watched(state(0, true), "u", "i", 10, 6000, now))
+        // "Von vorn" by mistake and left after a few seconds: the saved position stays.
+        assertNull(ProgressRules.watched(state(2530, false), "u", "i", 5, 6000, now))
     }
 
     @Test

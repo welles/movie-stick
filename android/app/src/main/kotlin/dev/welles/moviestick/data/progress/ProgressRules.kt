@@ -36,7 +36,8 @@ object ProgressRules {
         val played = finished || old?.played == true
         // Finishing a title ends an "unwatched" mark: it counts as watched again.
         val marked = !finished && old?.markedUnwatched == true
-        if (old == null && !finished && position == 0L) return null
+        // Only opened (also "Von vorn" left after a few seconds): the state stays as it was.
+        if (!finished && position == 0L && (old == null || old.positionSeconds > 0)) return null
         return change(old, accountId, itemId, position, played, marked, now)
     }
 
