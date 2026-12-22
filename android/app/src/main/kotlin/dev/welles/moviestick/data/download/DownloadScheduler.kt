@@ -10,16 +10,16 @@ import kotlin.time.Duration
 import kotlin.time.toJavaDuration
 
 /** Starts download runs through WorkManager: they go on in the background and after the app was closed. */
-class DownloadScheduler(context: Context) {
+class DownloadScheduler(context: Context) : DownloadTrigger {
     private val work by lazy { WorkManager.getInstance(context) }
 
     /** A run now, after the one running (new jobs, back at home, stick plugged in). */
-    fun now() {
+    override fun now() {
         work.enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request(Duration.ZERO))
     }
 
     /** A run later (files still being made, server not reachable); replaces an earlier "later". */
-    fun later(delay: Duration) {
+    override fun later(delay: Duration) {
         work.enqueueUniqueWork(LATER, ExistingWorkPolicy.REPLACE, request(delay))
     }
 

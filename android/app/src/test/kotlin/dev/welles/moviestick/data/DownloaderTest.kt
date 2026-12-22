@@ -40,6 +40,7 @@ class DownloaderTest {
         /** Fails the transfer after this many bytes (network gone). */
         var failAfter: Long? = null
 
+        override suspend fun isReachable(timeoutMillis: Long) = true
         override suspend fun jobs() = emptyList<JobInfo>()
         override suspend fun variantItem(variantId: String) = item
         override suspend fun <T> variantFile(variantId: String, offset: Long, block: suspend (Boolean, ChunkReader) -> T): T {
@@ -215,6 +216,42 @@ class DownloaderTest {
         }
         assertTrue(root.at("Filme/Das Boot (1981)")!!.children().isEmpty())
         assertTrue(api.confirmed.isEmpty())
+    }
+
+    @Test
+    fun aCheckedVideoWithoutItsJsonIsTakenInsteadOfLoadedAgain() = runTest {
+        val root = stick()
+        val api = FakeApi(movie())
+        Downloader(api, device).download(job(), root, MemoryWriter(root = root))
+        val folder = root.at("Filme/Das Boot (1981)")!!
+        folder.remove(folder.at("item.json")!!)
+        Downloader(api, device).download(job("j2"), root, MemoryWriter(root = root))
+        assertEquals(listOf(0L), api.offsets)
+        assertNotNull(folder.at("item.json"))
+        assertEquals(listOf("j1", "j2"), api.confirmed)
+    }
+
+    @Test
+    fun discardDeletesOnlyThisDevicesPart() = runTest {
+        val root = stick()
+        val folder = root.dir("Filme").dir("Das Boot (1981)")
+        folder.file(StickIndexer.partName("Das Boot (1981).mkv", device), "half")
+        folder.file(StickIndexer.partName("Das Boot (1981).mkv", "other-device"), "half")
+        Downloader(FakeApi(movie()), device).discard(movie(), root, MemoryWriter(root = root))
+        assertEquals(listOf(StickIndexer.partName("Das Boot (1981).mkv", "other-device")), folder.children().map { it.name })
+        // Nothing there: no folders made.
+        val empty = stick()
+        Downloader(FakeApi(movie()), device).discard(episode(), empty, MemoryWriter(root = empty))
+        assertTrue(empty.children().isEmpty())
+    }
+
+    @Test
+    fun aLongNameKeepsItsIdSuffix() {
+        val long = StickNames.clean("x".repeat(300))
+        val withId = StickNames.withId(long, "abcdef123456")
+        assertTrue(withId.endsWith(" [abcdef12]"))
+        assertTrue(withId.encodeToByteArray().size <= 150)
+        assertTrue(withId != long)
     }
 
     @Test

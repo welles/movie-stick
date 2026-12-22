@@ -23,8 +23,8 @@ class StickFullException : Exception("Not enough space on the stick")
 class DownloadCancelledException : Exception("Cancelled")
 
 /** Loads one finished file onto the stick (spec 5): first as ".<name>.<device id>.part", resumed with Range after an
- *  interruption, checked against size and SHA-256, renamed, then the posters and the json files; item.json comes last,
- *  as only a title with its json counts as complete.
+ *  interruption, checked against size and SHA-256, renamed, then its json (only a title with its json counts as
+ *  complete), then posters, series.json and the collections, which are optional.
  *
  *  Errors: [ApiException] for the server or network, [DownloadCorruptException] for a broken file, anything else
  *  for the stick (full, pulled out). */
@@ -51,21 +51,62 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             if (item.sizeBytes <= 0 || item.sha256.isBlank()) throw ApiException("not_ready", "Die Datei ist noch nicht fertig.")
             val place = placeFor(item, root, writer)
 
-            val existing = place.folder.child(place.metadataName)?.let { readItem(it) }
+            val metadata = place.folder.child(place.metadataName)
+            val existing = metadata?.let { readItem(it) }
             val video = place.folder.child(place.videoName)
             if (existing?.item?.jellyfinId == item.item.jellyfinId && video != null && video.length == item.sizeBytes) {
-                // Already there (loaded by another device, or the confirmation got lost).
+                // Already there (loaded by another device, or the confirmation got lost); posters missed by an
+                // interruption come now.
+                decorate(item, place, root, writer)
                 api.downloaded(job.id)
+                return@withContext
+            }
+            if (metadata == null && video != null && video.length == item.sizeBytes && sha256(writer, video).equals(item.sha256, ignoreCase = true)) {
+                // Checked and renamed, but stopped before its json: taken as it is instead of loaded again.
+                finish(job, item, place, root, writer)
                 return@withContext
             }
 
             val part = transfer(variantId, item, place, writer, onProgress, freeBytes, isCancelled)
             video?.let { writer.delete(it) }
             writer.rename(part, place.videoName)
-            decorate(item, place, root, writer)
-            writer.writeText(place.folder, place.metadataName, json.encodeToString(StickItem.serializer(), item))
-            api.downloaded(job.id)
+            finish(job, item, place, root, writer)
         }
+
+    private suspend fun finish(job: JobInfo, item: StickItem, place: Place, root: StickNode, writer: StickWriter) {
+        writer.writeText(place.folder, place.metadataName, json.encodeToString(StickItem.serializer(), item))
+        decorate(item, place, root, writer)
+        api.downloaded(job.id)
+    }
+
+    /** Deletes this device's part file of [item], if there is one (its job was cancelled). Creates no folders. */
+    fun discard(item: StickItem, root: StickNode, writer: StickWriter) {
+        val meta = item.item
+        val (folder, videoName) = if (meta.type == "episode" && meta.seriesId != null) {
+            val parent = root.child(StickIndexer.SERIES) ?: return
+            val series = parent.child(folderName(parent, StickNames.seriesFolder(meta), meta.seriesId, ::seriesIdOf)) ?: return
+            val season = series.child(StickNames.seasonFolder(meta)) ?: return
+            season to "${StickNames.episodeBase(meta)}.mkv"
+        } else {
+            val parent = root.child(StickIndexer.MOVIES) ?: return
+            val folder = parent.child(folderName(parent, StickNames.movieFolder(meta), meta.jellyfinId, ::movieIdOf)) ?: return
+            folder to "${folder.name}.mkv"
+        }
+        folder.child(StickIndexer.partName(videoName, deviceId))?.let { writer.delete(it) }
+    }
+
+    private fun sha256(writer: StickWriter, node: StickNode): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        writer.openRead(node).use { input ->
+            val buffer = ByteArray(BUFFER)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     /** Downloads into the part file (resuming it) and checks it; the complete, checked part file. */
     private suspend fun transfer(
@@ -160,31 +201,33 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         val meta = item.item
         if (meta.type == "episode" && meta.seriesId != null) {
             val seriesParent = writer.createDirectory(root, StickIndexer.SERIES)
-            val series = ownFolder(seriesParent, StickNames.seriesFolder(meta), meta.seriesId, writer) { folder ->
-                folder.child("series.json")?.let { readSeries(it)?.jellyfinId }
-                    // A folder without series.json: by its episodes.
-                    ?: folder.children().firstOrNull { it.isDirectory }?.children()
-                        ?.firstOrNull { it.name.endsWith(".json") }?.let { readItem(it)?.item?.seriesId }
-            }
+            val series = ownFolder(seriesParent, StickNames.seriesFolder(meta), meta.seriesId, writer, ::seriesIdOf)
             val season = writer.createDirectory(series, StickNames.seasonFolder(meta))
             val base = StickNames.episodeBase(meta)
             return Place(season, "$base.mkv", "$base.json", series)
         }
         val moviesParent = writer.createDirectory(root, StickIndexer.MOVIES)
         val name = StickNames.movieFolder(meta)
-        val folder = ownFolder(moviesParent, name, meta.jellyfinId, writer) { folder ->
-            folder.child("item.json")?.let { readItem(it)?.item?.jellyfinId }
-        }
+        val folder = ownFolder(moviesParent, name, meta.jellyfinId, writer, ::movieIdOf)
         return Place(folder, "${folder.name}.mkv", "item.json")
     }
 
-    /** The folder [name], unless it belongs to another title (by [idOf]): then the name with the id. */
-    private fun ownFolder(parent: StickNode, name: String, id: String, writer: StickWriter, idOf: (StickNode) -> String?): StickNode {
+    private fun ownFolder(parent: StickNode, name: String, id: String, writer: StickWriter, idOf: (StickNode) -> String?): StickNode =
+        writer.createDirectory(parent, folderName(parent, name, id, idOf))
+
+    /** [name], unless that folder belongs to another title (by [idOf]): then the name with the id. */
+    private fun folderName(parent: StickNode, name: String, id: String, idOf: (StickNode) -> String?): String {
         val existing = parent.child(name)
         val owner = existing?.takeIf { it.isDirectory }?.let(idOf)
-        return if (existing == null || owner == null || owner == id) writer.createDirectory(parent, name)
-        else writer.createDirectory(parent, StickNames.withId(name, id))
+        return if (existing == null || owner == null || owner == id) name else StickNames.withId(name, id)
     }
+
+    private fun movieIdOf(folder: StickNode): String? = folder.child("item.json")?.let { readItem(it)?.item?.jellyfinId }
+
+    private fun seriesIdOf(folder: StickNode): String? = folder.child("series.json")?.let { readSeries(it)?.jellyfinId }
+        // A folder without series.json: by its episodes.
+        ?: folder.children().firstOrNull { it.isDirectory }?.children()
+            ?.firstOrNull { it.name.endsWith(".json") }?.let { readItem(it)?.item?.seriesId }
 
     /** Posters, series.json and the collections: helpful, not essential, so a failure here does not fail the file. */
     private suspend fun decorate(item: StickItem, place: Place, root: StickNode, writer: StickWriter) {

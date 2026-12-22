@@ -129,7 +129,11 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun open(item: LibraryItem) {
+    /** Opens a title: from the list it replaces what is open (on the tablet the list stays beside the details), from
+     *  a collection's list ([nested]) it goes on top, so "Zurück" leads back to the collection. */
+    fun open(item: LibraryItem, nested: Boolean = false) {
+        if (!nested) stack.clear()
+        else if (stack.lastOrNull()?.item?.id == item.id) return
         stack += Detail(item)
         loadDetail(item)
     }
@@ -227,13 +231,11 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun cancel(job: JobInfo) {
-        container.downloads.cancel(job.id)
         viewModelScope.launch {
             try {
-                container.api.cancelJob(job.id)
+                container.downloads.cancel(job) { container.api.cancelJob(job.id) }
                 refreshJobs()
             } catch (e: ApiException) {
-                container.downloads.cancelFailed(job.id)
                 _message.value = e.message
             }
         }

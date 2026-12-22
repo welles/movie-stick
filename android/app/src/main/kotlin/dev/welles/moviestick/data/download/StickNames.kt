@@ -10,10 +10,15 @@ object StickNames {
 
     /** At most [MAX_BYTES] bytes in UTF-8, so ".<name>.mkv.<device id>.part" stays within the file systems' 255. */
     fun clean(name: String): String {
-        var cleaned = name.replace(forbidden, " ").replace(spaces, " ").trim().trimEnd('.', ' ')
-        while (cleaned.encodeToByteArray().size > MAX_BYTES) cleaned = cleaned.dropLast(1)
-        // Cut after a dot or space, it would end in one again, which FAT drops.
-        return cleaned.trimEnd('.', ' ').ifEmpty { "Titel" }
+        val cleaned = name.replace(forbidden, " ").replace(spaces, " ").trim().trimEnd('.', ' ')
+        return cut(cleaned, MAX_BYTES).ifEmpty { "Titel" }
+    }
+
+    /** At most [bytes] bytes in UTF-8; cut after a dot or space, it would end in one again, which FAT drops. */
+    private fun cut(text: String, bytes: Int): String {
+        var cut = text
+        while (cut.encodeToByteArray().size > bytes) cut = cut.dropLast(1)
+        return cut.trimEnd('.', ' ')
     }
 
     private const val MAX_BYTES = 150
@@ -30,5 +35,9 @@ object StickNames {
         clean("S%02dE%02d - %s".format(Locale.ROOT, item.seasonNumber ?: 0, item.episodeNumber ?: 0, item.name))
 
     /** Another title already uses the name: the id's start keeps them apart. */
-    fun withId(name: String, id: String) = clean("$name [${id.take(8)}]")
+    fun withId(name: String, id: String): String {
+        val suffix = " [${clean(id).take(8)}]"
+        // The name gives way, so the id always stays (else the result could be the other title's name again).
+        return cut(clean(name), MAX_BYTES - suffix.encodeToByteArray().size) + suffix
+    }
 }

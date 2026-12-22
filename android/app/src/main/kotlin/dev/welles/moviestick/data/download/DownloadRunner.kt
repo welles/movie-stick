@@ -2,9 +2,6 @@ package dev.welles.moviestick.data.download
 
 import dev.welles.moviestick.data.api.ApiException
 import dev.welles.moviestick.data.api.JobInfo
-import dev.welles.moviestick.data.api.ServerApi
-import dev.welles.moviestick.data.session.SessionStore
-import dev.welles.moviestick.data.stick.StickRepository
 import dev.welles.moviestick.data.stick.StickState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,13 +25,18 @@ data class DownloadStatus(
     val failed: Map<String, String> = emptyMap(),
 )
 
+/** How a run ended. [WAITING]: files are still being made on the server and the caller keeps waiting for them (the
+ *  worker in the foreground polls again soon). */
+enum class RunResult { DONE, WAITING }
+
 /** One download run (spec 6.3): reports titles missing on the stick, clears leftovers, then transfers the ready
  *  files one after another. Runs are never parallel; the scheduler starts them. */
 class DownloadRunner(
-    private val api: ServerApi,
-    private val session: SessionStore,
-    private val stick: StickRepository,
-    private val scheduler: DownloadScheduler,
+    private val api: DownloadApi,
+    private val session: DownloadSession,
+    private val stick: DownloadStick,
+    private val scheduler: DownloadTrigger,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
     private val _status = MutableStateFlow(DownloadStatus())
@@ -43,21 +45,51 @@ class DownloadRunner(
 
     private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    /** The job was cancelled: a transfer of it stops and its part file goes. */
-    fun cancel(jobId: String) {
-        cancelled += jobId
+    /** When [DownloadStatus.paused] was last set. */
+    @Volatile
+    private var pausedAt = 0L
+
+    /** Whether the last job list had open jobs: only then is it worth looking for the server while away. */
+    @Volatile
+    private var openJobs = false
+
+    /** Cancels a job: [cancelAtServer] tells the server; a transfer of it stops, and its part file goes, also when
+     *  it is not being transferred now (interrupted earlier). On failure of [cancelAtServer] it is transferred again. */
+    suspend fun cancel(job: JobInfo, cancelAtServer: suspend () -> Unit) {
+        cancelled += job.id
+        // Where its part file is, asked before the server may drop the file.
+        val item = job.variantId?.takeIf { job.state == "ready" }?.let { variantId ->
+            try {
+                api.variantItem(variantId)
+            } catch (e: ApiException) {
+                null
+            }
+        }
+        try {
+            cancelAtServer()
+        } catch (e: Exception) {
+            cancelled -= job.id
+            throw e
+        }
+        // A running transfer of it deletes its part itself.
+        if (item == null || _status.value.transfer?.jobId == job.id) return
+        withContext(Dispatchers.IO) {
+            try {
+                stick.openForWriting()?.let { (root, writer) -> downloader.discard(item, root, writer) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Stick gone: the leftovers rule removes the part once nothing is open.
+            }
+        }
     }
 
-    /** The server did not take the cancel: the job is transferred again. */
-    fun cancelFailed(jobId: String) {
-        cancelled -= jobId
-    }
-
-    /** Whether a run would transfer anything: a ready job not failed or cancelled here, and no pause that only an
-     *  event ends (stick plugged in, space freed). */
+    /** Whether a run would transfer anything: a ready job not failed or cancelled here, and no recent pause that only
+     *  an event ends (stick plugged in, space freed). Such pauses count for [BLOCKING_PAUSE], as the event (space
+     *  freed on the stick by a computer, write protection off) may come unnoticed. */
     fun wouldTransfer(jobs: List<JobInfo>): Boolean {
         val status = _status.value
-        if (status.paused in setOf(FULL, INSERT, NOT_WRITABLE, UNREADABLE)) return false
+        if (status.paused in setOf(FULL, INSERT, NOT_WRITABLE, UNREADABLE) && clock() - pausedAt < BLOCKING_PAUSE) return false
         return jobs.any { it.state == "ready" && it.id !in status.failed && it.id !in cancelled }
     }
 
@@ -67,33 +99,39 @@ class DownloadRunner(
         scheduler.now()
     }
 
-    /** [foreground] is called before each file (to show the notification). */
-    suspend fun run(foreground: suspend (Transfer) -> Unit) = mutex.withLock {
+    /** [foreground] is called before each file (to show the notification). [keepWaiting] is asked when files are
+     *  still being made: true if the caller polls again itself (then the run returns [RunResult.WAITING]), else a
+     *  later run is scheduled. */
+    suspend fun run(
+        keepWaiting: suspend () -> Boolean = { false },
+        foreground: suspend (Transfer) -> Unit = {},
+    ): RunResult = mutex.withLock {
         try {
-            runLocked(foreground)
+            runLocked(keepWaiting, foreground)
         } finally {
             _status.update { it.copy(transfer = null) }
         }
     }
 
-    private suspend fun runLocked(foreground: suspend (Transfer) -> Unit) {
+    private suspend fun runLocked(keepWaiting: suspend () -> Boolean, foreground: suspend (Transfer) -> Unit): RunResult {
         // In a process WorkManager just started, the stored login may not be read yet.
         withContext(Dispatchers.IO) { session.load() }
-        if (session.token == null) return
+        if (session.token == null) return RunResult.DONE
         if (!api.isReachable()) {
             pause(AWAY)
-            scheduler.later(15.minutes)
-            return
+            // Coming home starts a run (home check); this only covers a missed one, and only with something to do.
+            if (openJobs) scheduler.later(15.minutes)
+            return RunResult.DONE
         }
         stick.scan()
         val ready = when (val state = stick.state.value) {
             is StickState.Ready -> state
-            StickState.NotWritable -> return pause(NOT_WRITABLE)
-            StickState.Unreadable -> return pause(UNREADABLE)
+            StickState.NotWritable -> return done(NOT_WRITABLE)
+            StickState.Unreadable -> return done(UNREADABLE)
             // Plugging the stick in starts the next run.
-            else -> return pause(INSERT)
+            else -> return done(INSERT)
         }
-        var jobs = jobsOrLater() ?: return
+        var jobs = jobsOrLater() ?: return RunResult.DONE
         report(jobs, ready)
         clean(jobs, ready)
 
@@ -101,7 +139,7 @@ class DownloadRunner(
             stick.openForWriting()
         } catch (e: Exception) {
             null
-        } ?: return pause(if (jobs.any { it.state == "ready" }) NOT_WRITABLE else null)
+        } ?: return done(if (jobs.any { it.state == "ready" }) NOT_WRITABLE else null)
         pause(null)
 
         val skip = mutableSetOf<String>()
@@ -124,11 +162,11 @@ class DownloadRunner(
                 throw e
             } catch (e: ApiException) {
                 when {
-                    e.needsLogin -> return
+                    e.needsLogin -> return RunResult.DONE
                     e.code == "unreachable" -> {
                         pause(AWAY)
                         scheduler.later(1.minutes)
-                        return
+                        return RunResult.DONE
                     }
                     // Gone from the cache meanwhile: the server makes it again.
                     e.status == 404 || e.status == 409 -> skip += next.id
@@ -144,7 +182,7 @@ class DownloadRunner(
                 // Once more from the start; twice broken is a real problem.
                 if (!corrupt.add(next.id)) fail(next.id, "Die Datei kam beschädigt an.").also { skip += next.id }
             } catch (e: Exception) {
-                android.util.Log.w("DownloadRunner", "Writing to the stick failed", e)
+                log("Writing to the stick failed", e)
                 // Stick still there and readable: a problem of this title (a name the stick refuses), not of the
                 // stick, so the others go on.
                 val present = try {
@@ -154,21 +192,34 @@ class DownloadRunner(
                 }
                 if (!present) {
                     stick.refresh()
-                    return pause(INSERT)
+                    return done(INSERT)
                 }
                 fail(next.id, "Ließ sich nicht auf den Stick schreiben.")
                 skip += next.id
             }
             stick.scan()
-            jobs = jobsOrLater() ?: return
+            jobs = jobsOrLater() ?: return RunResult.DONE
         }
         pause(if (full) FULL else null)
-        // Files still being made: look again soon.
-        if (jobs.any { it.state == "queued" || it.state == "transcoding" }) scheduler.later(30.seconds)
+        if (jobs.none { it.state == "queued" || it.state == "transcoding" }) return RunResult.DONE
+        // Files still being made: look again soon. A caller polling itself gets a later run only as a fallback, in
+        // case it is stopped; each of its runs pushes that one further out.
+        return if (keepWaiting()) {
+            scheduler.later(WAIT_FALLBACK)
+            RunResult.WAITING
+        } else {
+            scheduler.later(30.seconds)
+            RunResult.DONE
+        }
+    }
+
+    private fun done(reason: String?): RunResult {
+        pause(reason)
+        return RunResult.DONE
     }
 
     private suspend fun jobsOrLater(): List<JobInfo>? = try {
-        api.jobs()
+        api.jobs().also { jobs -> openJobs = jobs.any { it.isOpen } }
     } catch (e: ApiException) {
         if (!e.needsLogin) scheduler.later(1.minutes)
         null
@@ -184,13 +235,21 @@ class DownloadRunner(
     }
 
     private fun clean(jobs: List<JobInfo>, ready: StickState.Ready) {
-        val leftovers = DownloadPlan.leftovers(ready.content.incomplete, session.deviceId, jobs, System.currentTimeMillis())
+        val leftovers = DownloadPlan.leftovers(ready.content.incomplete, session.deviceId, jobs, clock())
         if (leftovers.isEmpty()) return
         leftovers.forEach { stick.delete(it.uri) }
         stick.refresh()
     }
 
-    private fun pause(reason: String?) = _status.update { it.copy(paused = reason) }
+    private fun pause(reason: String?) {
+        if (reason != null) pausedAt = clock()
+        _status.update { it.copy(paused = reason) }
+    }
+
+    private fun log(message: String, e: Exception) {
+        // android.util.Log is missing in unit tests.
+        runCatching { android.util.Log.w("DownloadRunner", message, e) }
+    }
 
     private fun fail(jobId: String, reason: String) = _status.update { it.copy(failed = it.failed + (jobId to reason)) }
 
@@ -200,5 +259,8 @@ class DownloadRunner(
         const val NOT_WRITABLE = "Der Stick ist schreibgeschützt oder voll"
         const val UNREADABLE = "Der Stick lässt sich nicht lesen"
         const val FULL = "Auf dem Stick ist nicht genug Platz"
+        /** How long a pause that only an event ends keeps the job list from starting runs. */
+        const val BLOCKING_PAUSE = 5 * 60 * 1000L
+        val WAIT_FALLBACK = 2.minutes
     }
 }

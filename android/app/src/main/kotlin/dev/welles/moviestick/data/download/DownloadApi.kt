@@ -14,6 +14,8 @@ fun interface ChunkReader {
 /** What the downloads need from the server (implemented by the server API). Every call throws
  *  [dev.welles.moviestick.data.api.ApiException] on failure. */
 interface DownloadApi {
+    /** Whether this server answers (at home). Never throws. */
+    suspend fun isReachable(timeoutMillis: Long = 3_000): Boolean
     suspend fun jobs(): List<JobInfo>
     suspend fun variantItem(variantId: String): StickItem
     /** The file from [offset] on; [block] gets whether the server answered with that part (else from the start). */

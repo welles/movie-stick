@@ -17,45 +17,70 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** A download run in the background, with a notification while a file is transferred (spec 6.3). */
+/** A download run in the background, with a notification while it transfers or waits (spec 6.3).
+ *
+ *  A run started while the app is visible (choosing, opening the app) becomes a foreground service. While files are
+ *  still being made it stays one and polls, so the transfer later goes on with the screen off; Android forbids
+ *  starting a foreground service in the background, and plain background work stops after about ten minutes. A run
+ *  started in the background tries too, and without the service transfers within that limit and resumes later. */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = coroutineScope {
+        // Another worker waits in the foreground and runs again soon itself (this is its fallback, or a run for a
+        // new choice): nothing to do here.
+        if (waiting.get()) return@coroutineScope Result.success()
         val runner = (applicationContext as MovieStickApp).container.downloads
         var showing = false
+        val started = System.currentTimeMillis()
+
+        suspend fun enterForeground(transfer: Transfer?): Boolean {
+            if (showing) return true
+            try {
+                setForeground(foregroundInfo(applicationContext, transfer))
+                showing = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                // Started in the background (Android 12+ forbids a foreground service then).
+            }
+            return showing
+        }
+
         val updates = launch {
             while (true) {
                 delay(1_000)
-                val transfer = runner.status.value.transfer
-                if (showing && transfer != null) {
+                if (showing) {
                     applicationContext.getSystemService(NotificationManager::class.java)
-                        .notify(NOTIFICATION_ID, notification(applicationContext, transfer))
+                        .notify(NOTIFICATION_ID, notification(applicationContext, runner.status.value.transfer))
                 }
             }
         }
         try {
-            runner.run { transfer ->
-                try {
-                    setForeground(foregroundInfo(applicationContext, transfer))
-                    showing = true
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: IllegalStateException) {
-                    // Started in the background (Android 12+ forbids a foreground service then): runs without one,
-                    // within WorkManager's time limit, and resumes in the next run.
-                }
+            while (true) {
+                val result = runner.run(
+                    // Waiting is capped: Android 15 allows data sync services 6 hours a day.
+                    keepWaiting = { System.currentTimeMillis() - started < MAX_WAIT && enterForeground(null) },
+                    foreground = { transfer -> enterForeground(transfer) },
+                )
+                if (result != RunResult.WAITING) break
+                waiting.set(true)
+                delay(POLL)
             }
         } finally {
+            waiting.set(false)
             updates.cancel()
         }
         Result.success()
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
-        foregroundInfo(applicationContext, Transfer("", "Movie Stick", 0, 0, 0))
+        foregroundInfo(applicationContext, null)
 
     companion object {
         const val CHANNEL = "downloads"
         private const val NOTIFICATION_ID = 1
+        private const val POLL = 30_000L
+        private val waiting = java.util.concurrent.atomic.AtomicBoolean(false)
+        private const val MAX_WAIT = 4 * 60 * 60 * 1000L
 
         fun createChannel(context: Context) {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -63,14 +88,25 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             )
         }
 
-        private fun foregroundInfo(context: Context, transfer: Transfer) =
+        private fun foregroundInfo(context: Context, transfer: Transfer?) =
             ForegroundInfo(NOTIFICATION_ID, notification(context, transfer), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 
-        private fun notification(context: Context, transfer: Transfer) = NotificationCompat.Builder(context, CHANNEL)
+        /** The transfer's progress, or without one the wait for the server. */
+        private fun notification(context: Context, transfer: Transfer?) = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(if (transfer.remaining > 1) "${transfer.remaining} Titel werden übertragen" else "Wird übertragen")
-            .setContentText(transfer.title)
-            .setProgress(100, if (transfer.total > 0) (transfer.done * 100 / transfer.total).toInt() else 0, transfer.total <= 0)
+            .setContentTitle(
+                when {
+                    transfer == null -> "Wartet auf den Server"
+                    transfer.remaining > 1 -> "${transfer.remaining} Titel werden übertragen"
+                    else -> "Wird übertragen"
+                },
+            )
+            .setContentText(transfer?.title ?: "Die Titel werden für den Stick vorbereitet")
+            .setProgress(
+                100,
+                if (transfer != null && transfer.total > 0) (transfer.done * 100 / transfer.total).toInt() else 0,
+                transfer == null || transfer.total <= 0,
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(
