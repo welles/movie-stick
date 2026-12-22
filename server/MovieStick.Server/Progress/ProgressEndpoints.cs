@@ -24,7 +24,9 @@ internal static class ProgressEndpoints
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> SyncLocks = new();
 
     /// <summary>The app's state of a title; <c>UpdatedAt</c> is when it last changed on the device.</summary>
-    public sealed record ProgressEntry(string ItemId, long PositionSeconds, bool Played, DateTimeOffset UpdatedAt);
+    /// <param name="MarkedUnwatched">Someone marked the title as unwatched in the app since it was last watched; only
+    /// this clears "watched" in Jellyfin (a position without "watched" may just mean the app did not know).</param>
+    public sealed record ProgressEntry(string ItemId, long PositionSeconds, bool Played, DateTimeOffset UpdatedAt, bool MarkedUnwatched = false);
 
     public sealed record SyncRequest(List<ProgressEntry> Items);
 
@@ -54,7 +56,7 @@ internal static class ProgressEndpoints
                     .Where(s => s.JellyfinUserId == device.UserId && s.DeviceId == device.Device.Id && itemIds.Contains(s.ItemId))
                     .ToDictionaryAsync(s => s.ItemId, ct);
                 foreach (var item in items)
-                    if (item.UserData?.LastPlayedDate is { } played)
+                    if (item.UserData?.LastPlayedDate is { } lastPlayed && Milliseconds(lastPlayed) is var played)
                         Mark(db, synced, device.UserId, device.Device.Id, item.Id, played, adopted: true, played > now ? now : played);
                 await db.SaveChangesAsync(ct);
             }
@@ -68,7 +70,7 @@ internal static class ProgressEndpoints
         progress.MapPost("/", async (SyncRequest body, HttpContext context, JellyfinClient jellyfin, MovieStickDb db, TimeProvider time, CancellationToken ct) =>
         {
             if (body.Items is null || body.Items.Count > MaxItems
-                || !body.Items.All(i => i is not null && JellyfinIds.IsValid(i.ItemId) && i.PositionSeconds is >= 0 and <= MaxPositionSeconds && i.UpdatedAt >= EarliestTime))
+                || !body.Items.All(i => i is not null && JellyfinIds.IsValid(i.ItemId) && i.PositionSeconds is >= 0 and <= MaxPositionSeconds && i.UpdatedAt != default))
                 return Results.BadRequest(new ApiError("invalid_request", "Ungültige Titel."));
             var device = context.Device();
             var now = time.GetUtcNow();
@@ -77,7 +79,12 @@ internal static class ProgressEndpoints
             try
             {
                 // The last change per title, if the app sends one twice.
-                var entries = body.Items.GroupBy(i => i.ItemId).Select(g => g.MaxBy(i => i.UpdatedAt)!).ToList();
+                // Times before 2020 come from a reset clock: those titles are left out (the app keeps its state), the
+                // others sync. Times count in milliseconds, so they survive the app's storage unchanged.
+                var entries = body.Items
+                    .Where(i => i.UpdatedAt >= EarliestTime)
+                    .Select(i => i with { UpdatedAt = Milliseconds(i.UpdatedAt) })
+                    .GroupBy(i => i.ItemId).Select(g => g.MaxBy(i => i.UpdatedAt)!).ToList();
                 var itemIds = entries.Select(e => e.ItemId).ToList();
                 var synced = await db.SyncedProgress
                     .Where(s => s.JellyfinUserId == device.UserId && s.DeviceId == device.Device.Id && itemIds.Contains(s.ItemId))
@@ -91,7 +98,7 @@ internal static class ProgressEndpoints
                     // A title the account cannot see (any more): nothing to sync, the app keeps its own state.
                     if (!current.TryGetValue(entry.ItemId, out var item)) continue;
                     var data = item.UserData;
-                    var jellyfinTime = data?.LastPlayedDate;
+                    var jellyfinTime = data?.LastPlayedDate is { } last ? Milliseconds(last) : (DateTimeOffset?)null;
                     // Against Jellyfin and in Jellyfin a time counts as at most now: a clock that runs ahead does not win
                     // against everything that happens until then.
                     var effective = entry.UpdatedAt > now ? now : entry.UpdatedAt;
@@ -102,12 +109,11 @@ internal static class ProgressEndpoints
                     // corrected device clock may be slightly behind it.
                     var appHasNews = known is null
                         || (entry.UpdatedAt != known.SentAt && entry.UpdatedAt != known.AdoptedAt && effective > known.UpdatedAt - ClockTolerance);
-                    // The app's state (spec 3.5): it sets "watched" and position 0 at the end of a title, keeps "watched"
-                    // with a position while watching it again, and clears "watched" only when someone marks the title as
-                    // unwatched (position 0). A position without "watched" keeps Jellyfin's "watched": the app may not have
-                    // known it (rewatch started offline), and Jellyfin itself keeps it on a new resume position.
+                    // The app's state (spec 3.5): it sets "watched" and position 0 at the end of a title and keeps "watched"
+                    // while watching it again. "Not watched" keeps Jellyfin's "watched" (the app may not have known it,
+                    // e.g. a rewatch started offline) unless someone marked the title as unwatched in the app.
                     var position = entry.PositionSeconds;
-                    var played = entry.Played || (position > 0 && data?.Played == true);
+                    var played = entry.Played || (data?.Played == true && !entry.MarkedUnwatched);
 
                     if (!appHasNews || (jellyfinTime is not null && jellyfinTime >= effective))
                     {
@@ -155,11 +161,14 @@ internal static class ProgressEndpoints
         if (at > mark.UpdatedAt) mark.UpdatedAt = at;
     }
 
+    internal static DateTimeOffset Milliseconds(DateTimeOffset time) =>
+        new(time.UtcTicks - time.UtcTicks % TimeSpan.TicksPerMillisecond, TimeSpan.Zero);
+
     private static ProgressState FromJellyfin(BaseItem item, string source) => new(
         item.Id,
         TicksToSeconds(item.UserData?.PlaybackPositionTicks ?? 0),
         item.UserData?.Played ?? false,
-        item.UserData?.LastPlayedDate,
+        item.UserData?.LastPlayedDate is { } last ? Milliseconds(last) : null,
         source);
 
     private static long TicksToSeconds(long ticks) => ticks / TimeSpan.TicksPerSecond;

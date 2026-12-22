@@ -177,8 +177,8 @@ public class ProgressTests
         var again = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 2400, played = true, updatedAt = Morning.AddMinutes(30) });
         Assert.Equal("same", again.Single()!["source"]!.GetValue<string>());
 
-        // An explicit "unwatched" from the app clears it.
-        await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = false, updatedAt = Morning.AddHours(1) });
+        // An explicit "unwatched" from the app clears it, also when the film was started again since.
+        await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 600, played = false, updatedAt = Morning.AddHours(1), markedUnwatched = true });
         Assert.False(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
     }
 
@@ -230,12 +230,31 @@ public class ProgressTests
     }
 
     [Fact]
-    public async Task TimesBefore2020AreRejected()
+    public async Task TitlesWithTimesBefore2020AreLeftOutAndTheRestSyncs()
     {
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
-        var response = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = new DateTimeOffset(1970, 1, 1, 0, 1, 0, TimeSpan.Zero) } } });
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var result = await SyncAsync(client,
+            new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = new DateTimeOffset(1970, 1, 1, 0, 1, 0, TimeSpan.Zero) },
+            new { itemId = FakeJellyfin.SecondMovieId, positionSeconds = 30, played = false, updatedAt = Morning });
+        Assert.Equal([FakeJellyfin.SecondMovieId], result.Select(r => r!["itemId"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task AdoptedTimeWithSubMillisecondsIsRecognisedInMilliseconds()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        var finished = new DateTimeOffset(2026, 12, 1, 11, 0, 0, TimeSpan.Zero).AddTicks(1_234_567);
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = JellyfinState(0, true, finished);
+        var adopted = (await client.GetFromJsonAsync<JsonArray>($"/api/progress?ids={FakeJellyfin.MovieId}"))!.Single()!;
+        var handedOut = adopted["updatedAt"]!.GetValue<DateTimeOffset>();
+        Assert.Equal(0, handedOut.UtcTicks % TimeSpan.TicksPerMillisecond);
+
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = new JsonObject { ["Played"] = false, ["PlaybackPositionTicks"] = 0L };
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = true, updatedAt = handedOut });
+        Assert.Equal("jellyfin", result.Single()!["source"]!.GetValue<string>());
+        Assert.False(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
     }
 
     [Fact]
