@@ -102,9 +102,12 @@ public class ProgressTests
         var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = DateTimeOffset.UtcNow.AddHours(12) });
         Assert.True(result.Single()!["updatedAt"]!.GetValue<DateTimeOffset>() <= DateTimeOffset.UtcNow);
 
-        // More than a day ahead: refused, so a wrong clock cannot set a mark far in the future.
-        var farAhead = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = DateTimeOffset.UtcNow.AddDays(3) } } });
-        Assert.Equal(HttpStatusCode.BadRequest, farAhead.StatusCode);
+        // Far ahead (a week) next to a normal entry: both are taken, the far one as "now".
+        var mixed = await SyncAsync(client,
+            new { itemId = FakeJellyfin.MovieId, positionSeconds = 120, played = false, updatedAt = DateTimeOffset.UtcNow.AddDays(7) },
+            new { itemId = FakeJellyfin.SecondMovieId, positionSeconds = 30, played = false, updatedAt = Morning });
+        Assert.Equal(2, mixed.Count);
+        Assert.All(mixed, r => Assert.True(r!["updatedAt"]!.GetValue<DateTimeOffset>() <= DateTimeOffset.UtcNow));
 
         var missingTime = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false } } });
         Assert.Equal(HttpStatusCode.BadRequest, missingTime.StatusCode);
@@ -152,6 +155,23 @@ public class ProgressTests
         await SyncAsync(client, watched);
         var again = await SyncAsync(client, watched);
         Assert.Equal("same", again.Single()!["source"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task WatchingAgainKeepsTitleWatched()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = JellyfinState(0, true, Morning.AddDays(-300));
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 1200, played = false, updatedAt = Morning });
+
+        Assert.True(result.Single()!["played"]!.GetValue<bool>());
+        Assert.True(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
+        Assert.Equal(1200, app.Jellyfin.UserData[FakeJellyfin.MovieId]["PlaybackPositionTicks"]!.GetValue<long>() / TimeSpan.TicksPerSecond);
+
+        // An explicit "unwatched" from the app clears it.
+        await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = false, updatedAt = Morning.AddHours(1) });
+        Assert.False(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
     }
 
     [Fact]
