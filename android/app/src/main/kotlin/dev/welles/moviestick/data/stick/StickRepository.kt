@@ -189,8 +189,10 @@ class StickRepository(
     }
 
     /** Deletes these titles from the stick (spec 3.4) and reads it again; under the scan lock, so no scan indexes a
-     *  half-deleted title. Returns how many were deleted (0 without a readable, writable stick). */
-    suspend fun deleteTitles(ids: Set<String>): Int = scanning.withLock {
+     *  half-deleted title. The list shows them gone at once, not only after the rescan. Returns how many of [ids]
+     *  are off the stick now (ones already gone count), 0 without a readable, writable stick. [tidy]: see
+     *  [StickEraser.delete]. */
+    suspend fun deleteTitles(ids: Set<String>, tidy: Boolean = true): Int = scanning.withLock {
         withContext(Dispatchers.IO) {
             val ready = _state.value as? StickState.Ready ?: return@withContext 0
             val titles = ready.content.titles.filter { it.id in ids }
@@ -203,13 +205,19 @@ class StickRepository(
             lastRead = 0
             val deleted = mutableSetOf<String>()
             try {
-                StickEraser.delete(root, writer, titles, ready.content.titles.map { it.id }.toSet() - ids, deleted)
+                StickEraser.delete(root, writer, titles, ready.content.titles.map { it.id }.toSet() - ids, deleted, tidy)
             } catch (e: Exception) {
                 // Those deleted before the error still count.
                 android.util.Log.w("StickRepository", "Deleting failed", e)
             }
+            if (deleted.isNotEmpty()) {
+                val left = ready.content.without(deleted)
+                // Also in the cache: a rescan that fails keeps showing this.
+                runCatching { dao.put(StickIndexEntity(left.stickId, json.encodeToString(StickContent.serializer(), left), System.currentTimeMillis())) }
+                _state.value = ready.copy(content = left, refreshing = true)
+            }
             scanSafely()
-            deleted.size
+            ids.size - (titles.size - deleted.size)
         }
     }
 

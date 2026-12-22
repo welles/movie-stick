@@ -17,6 +17,9 @@ object StickEraser {
         remaining: Set<String>,
         /** Filled as titles go, so the ids already deleted survive an error part-way (stick pulled out). */
         deleted: MutableSet<String> = mutableSetOf(),
+        /** Remove folders left empty. Off while a transfer runs: it may be about to write into one of them (its
+         *  folder exists, its part file not yet); empty folders are harmless and go with a later deletion. */
+        tidy: Boolean = true,
     ): Set<String> {
         if (titles.isEmpty()) return deleted
         val videos = titles.associateBy { it.videoUri }
@@ -36,20 +39,20 @@ object StickEraser {
         }
 
         root.child(StickIndexer.MOVIES)?.children()?.filter { it.isDirectory }?.forEach { folder ->
-            if (eraseIn(folder)) removeIfOnly(folder, writer, setOf(POSTER))
+            if (eraseIn(folder) && tidy) removeIfOnly(folder, writer, setOf(POSTER))
         }
         root.child(StickIndexer.SERIES)?.children()?.filter { it.isDirectory }?.forEach { series ->
             var touched = false
             series.children().filter { it.isDirectory }.forEach { season ->
                 if (eraseIn(season)) {
                     touched = true
-                    removeIfOnly(season, writer, setOf(POSTER))
+                    if (tidy) removeIfOnly(season, writer, setOf(POSTER))
                 }
             }
-            if (touched) removeIfOnly(series, writer, setOf(POSTER, SERIES_FILE))
+            if (touched && tidy) removeIfOnly(series, writer, setOf(POSTER, SERIES_FILE))
         }
         // Collections without any of their movies left: their folder would only hold the info.
-        if (deleted.isNotEmpty()) {
+        if (deleted.isNotEmpty() && tidy) {
             // Titles that could not be deleted are still there too.
             val stillThere = remaining + titles.map { it.id }.filter { it !in deleted }
             root.child(StickIndexer.COLLECTIONS)?.children()?.filter { it.isDirectory }?.forEach { folder ->
