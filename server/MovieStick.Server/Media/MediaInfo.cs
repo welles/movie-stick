@@ -33,13 +33,17 @@ public sealed record MediaStream(
     int? Channels = null,
     // Number of frames or subtitle events from the muxer's statistics tags (mkvmerge), if present.
     long? FrameCount = null,
-    double? DurationSeconds = null)
+    double? DurationSeconds = null,
+    string? FieldOrder = null)
 {
     private static readonly HashSet<string> TextSubtitleCodecs = ["subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"];
     private static readonly HashSet<string> BitmapSubtitleCodecs = ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"];
 
     public bool IsTextSubtitle => Type == "subtitle" && TextSubtitleCodecs.Contains(Codec);
     public bool IsBitmapSubtitle => Type == "subtitle" && BitmapSubtitleCodecs.Contains(Codec);
+
+    /// <summary>Interlaced video (DVD, TV recordings), deinterlaced before encoding.</summary>
+    public bool IsInterlaced => FieldOrder is "tt" or "bb" or "tb" or "bt";
 
     /// <summary>10-bit or HDR (PQ/HLG) video, which is tone-mapped to 8-bit SDR.</summary>
     public bool IsHdrOrHighBitDepth =>
@@ -77,6 +81,7 @@ internal sealed class FfprobeStream
     [JsonPropertyName("color_transfer")] public string? ColorTransfer { get; set; }
     [JsonPropertyName("channels")] public int? Channels { get; set; }
     [JsonPropertyName("duration")] public string? Duration { get; set; }
+    [JsonPropertyName("field_order")] public string? FieldOrder { get; set; }
     [JsonPropertyName("disposition")] public Dictionary<string, int>? Disposition { get; set; }
     [JsonPropertyName("tags")] public Dictionary<string, string>? Tags { get; set; }
 
@@ -102,7 +107,8 @@ internal sealed class FfprobeStream
             ColorTransfer,
             Channels,
             long.TryParse(frames, CultureInfo.InvariantCulture, out var count) ? count : null,
-            ParseDuration(Duration, Tag("DURATION")));
+            ParseDuration(Duration, Tag("DURATION")),
+            FieldOrder);
     }
 
     /// <summary>The stream's duration in seconds (MP4 and others), or Matroska's DURATION tag ("01:55:12.345000000").</summary>

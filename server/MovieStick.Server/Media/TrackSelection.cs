@@ -106,10 +106,12 @@ public sealed partial record TrackSelection(MediaStream Video, IReadOnlyList<Sel
     private static IEnumerable<SelectedTrack> SubtitlesOf(List<MediaStream> tracks, string? language)
     {
         var name = Languages.Name(language);
-        // A forced track that is not marked as such has far fewer events than the full one of its language.
-        var mostEvents = tracks.Where(t => !IsMarkedForced(t)).Select(t => t.FrameCount ?? 0).DefaultIfEmpty(0).Max();
+        // A forced track that is not marked as such has far fewer events than the full one of its language. Compared
+        // within text or within picture subtitles only: mkvmerge counts about two packets per PGS caption, one per SRT cue.
+        long MostEvents(bool bitmap) => tracks.Where(t => !IsMarkedForced(t) && t.IsBitmapSubtitle == bitmap)
+            .Select(t => t.FrameCount ?? 0).DefaultIfEmpty(0).Max();
         bool IsForced(MediaStream t) => IsMarkedForced(t)
-            || (t.FrameCount is { } frames && mostEvents > 0 && frames < mostEvents / 4.0);
+            || (t.FrameCount is { } frames && MostEvents(t.IsBitmapSubtitle) is var most && most > 0 && frames < most / 4.0);
         bool IsHearingImpaired(MediaStream t) => t.HearingImpaired || (t.Title is { } title && HearingImpairedPattern().IsMatch(title));
 
         var full = tracks.Where(t => !IsForced(t) && !IsHearingImpaired(t)).ToList();

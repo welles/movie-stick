@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using MovieStick.Server.Data;
 using MovieStick.Server.Jellyfin;
+using MovieStick.Server.Jobs;
 
 namespace MovieStick.Server.Auth;
 
@@ -22,7 +23,7 @@ internal static class AuthEndpoints
     {
         var auth = app.MapGroup("/api/auth");
 
-        auth.MapPost("/login", async (LoginRequest body, JellyfinClient jellyfin, MovieStickDb db, TimeProvider time, CancellationToken ct) =>
+        auth.MapPost("/login", async (LoginRequest body, JellyfinClient jellyfin, MovieStickDb db, TimeProvider time, TranscodeQueue queue, CancellationToken ct) =>
         {
             if (Validate(body.DeviceId, body.DeviceName) is { } invalid) return invalid;
             if (string.IsNullOrWhiteSpace(body.Username))
@@ -33,7 +34,7 @@ internal static class AuthEndpoints
             if (result is null)
                 return Results.Json(new ApiError("invalid_credentials", "Benutzername oder Passwort stimmt nicht."), statusCode: 401);
 
-            return Results.Ok(await RegisterAsync(db, time, jellyfin, device, result, ct));
+            return Results.Ok(await RegisterAsync(db, time, jellyfin, queue, device, result, ct));
         }).RequireRateLimiting(LoginRateLimit);
 
         auth.MapPost("/quickconnect", async (QuickConnectStartRequest body, JellyfinClient jellyfin, QuickConnectRequests requests, CancellationToken ct) =>
@@ -46,7 +47,7 @@ internal static class AuthEndpoints
             return Results.Ok(new QuickConnectStartResponse(requests.Add(device, result.Secret), result.Code));
         }).RequireRateLimiting(LoginRateLimit);
 
-        auth.MapGet("/quickconnect/{id}", async (string id, JellyfinClient jellyfin, QuickConnectRequests requests, MovieStickDb db, TimeProvider time, CancellationToken ct) =>
+        auth.MapGet("/quickconnect/{id}", async (string id, JellyfinClient jellyfin, QuickConnectRequests requests, MovieStickDb db, TimeProvider time, TranscodeQueue queue, CancellationToken ct) =>
         {
             if (requests.Get(id) is not { } request) return Results.Ok(new QuickConnectStateResponse("expired"));
 
@@ -76,7 +77,7 @@ internal static class AuthEndpoints
             LoginResponse login;
             try
             {
-                login = await RegisterAsync(db, time, jellyfin, request.Device, result, ct);
+                login = await RegisterAsync(db, time, jellyfin, queue, request.Device, result, ct);
             }
             catch
             {
@@ -93,18 +94,20 @@ internal static class AuthEndpoints
             return Results.Ok(new MeResponse(new UserInfo(device.JellyfinUserId, device.JellyfinUserName), device.Name));
         }).RequireAuthorization();
 
-        auth.MapPost("/logout", async (HttpContext context, JellyfinClient jellyfin, MovieStickDb db, CancellationToken ct) =>
+        auth.MapPost("/logout", async (HttpContext context, JellyfinClient jellyfin, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
         {
             var current = context.Device();
             await jellyfin.LogoutAsync(current.Jellyfin, ct);
             db.Devices.Remove(current.Device);
             await db.SaveChangesAsync(ct);
+            // Its jobs went with it (cascade).
+            await queue.DropUnwantedAsync(db);
             return Results.NoContent();
         }).RequireAuthorization();
     }
 
     /// <summary>Stores the device (replacing an earlier login of the same installation) and issues its token.</summary>
-    private static async Task<LoginResponse> RegisterAsync(MovieStickDb db, TimeProvider time, JellyfinClient jellyfin, JellyfinDevice device, AuthenticationResult result, CancellationToken ct)
+    private static async Task<LoginResponse> RegisterAsync(MovieStickDb db, TimeProvider time, JellyfinClient jellyfin, TranscodeQueue queue, JellyfinDevice device, AuthenticationResult result, CancellationToken ct)
     {
         var token = DeviceTokens.Create();
         var now = time.GetUtcNow();
@@ -112,10 +115,11 @@ internal static class AuthEndpoints
         if (entity is not null && entity.JellyfinUserId != result.User.Id)
         {
             // The installation now belongs to another account: end the old account's Jellyfin session and start the
-            // device over, so nothing of the old account (later: its jobs) carries over.
+            // device over, so nothing of the old account (its jobs) carries over.
             await jellyfin.LogoutAsync(new JellyfinDevice(entity.Id, entity.Name, entity.JellyfinToken), ct);
             db.Devices.Remove(entity);
             await db.SaveChangesAsync(ct);
+            await queue.DropUnwantedAsync(db);
             entity = null;
         }
         if (entity is null)

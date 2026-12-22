@@ -74,13 +74,7 @@ internal static class JobEndpoints
 
                 // A file nobody waits for any more is not made; a finished one stays in the cache. Decided in the
                 // database (the worker may finish it meanwhile), and ffmpeg is stopped only once that is saved.
-                if (job.VariantId is { } variantId)
-                {
-                    var dropped = await db.Variants
-                        .Where(v => v.Id == variantId && v.State != VariantState.Ready && !v.Jobs.Any())
-                        .ExecuteDeleteAsync(CancellationToken.None);
-                    if (dropped > 0) queue.CancelIfRunning(variantId);
-                }
+                await queue.DropUnwantedAsync(db);
                 return Results.NoContent();
             }
             finally
@@ -89,7 +83,7 @@ internal static class JobEndpoints
             }
         });
 
-        jobs.MapPost("/{id}/retry", async (string id, HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
+        jobs.MapPost("/{id}/retry", (string id, HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) => LockedAsync(async () =>
         {
             var job = await db.Jobs.Include(j => j.Variant)
                 .SingleOrDefaultAsync(j => j.Id == id && j.DeviceId == context.Device().Device.Id, ct);
@@ -103,7 +97,7 @@ internal static class JobEndpoints
             await db.SaveChangesAsync(ct);
             queue.Signal();
             return Results.Ok(ToInfo(job, queue));
-        });
+        }, ct));
 
         jobs.MapPost("/{id}/downloaded", async (string id, HttpContext context, MovieStickDb db, TimeProvider time, TranscodeQueue queue, CancellationToken ct) =>
         {
@@ -133,7 +127,7 @@ internal static class JobEndpoints
 
         var variants = app.MapGroup("/api/variants").RequireAuthorization();
 
-        variants.MapGet("/{id}/file", async (string id, HttpContext context, MovieStickDb db, TimeProvider time, TranscodeQueue queue, CancellationToken ct) =>
+        variants.MapGet("/{id}/file", (string id, HttpContext context, MovieStickDb db, TimeProvider time, TranscodeQueue queue, CancellationToken ct) => LockedAsync(async () =>
         {
             var variant = await VariantOfDeviceAsync(db, context, id, ct);
             if (variant is null) return NotFound();
@@ -148,7 +142,7 @@ internal static class JobEndpoints
             await db.Variants.Where(v => v.Id == id).ExecuteUpdateAsync(v => v.SetProperty(x => x.LastUsedAt, time.GetUtcNow()), ct);
             // Range requests let the app resume an interrupted download (spec 3.2).
             return Results.File(path, "video/x-matroska", enableRangeProcessing: true);
-        });
+        }, ct));
 
         variants.MapGet("/{id}/item", async (string id, HttpContext context, MovieStickDb db, CancellationToken ct) =>
         {
@@ -251,6 +245,20 @@ internal static class JobEndpoints
         await db.SaveChangesAsync(ct);
         queue.Signal();
         return Results.Ok(new CreateJobsResponse(created.Select(j => ToInfo(j, queue)).ToList(), plan.Items.Count - created.Count, estimated));
+    }
+
+    /// <summary>Runs a handler that changes a variant's state under <see cref="ChangeLock"/>.</summary>
+    private static async Task<IResult> LockedAsync(Func<Task<IResult>> handler, CancellationToken ct)
+    {
+        await ChangeLock.WaitAsync(ct);
+        try
+        {
+            return await handler();
+        }
+        finally
+        {
+            ChangeLock.Release();
+        }
     }
 
     public sealed record RemovedRequest(List<string> ItemIds);

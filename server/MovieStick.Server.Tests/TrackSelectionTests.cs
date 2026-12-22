@@ -133,6 +133,15 @@ public class TrackSelectionTests
     }
 
     [Fact]
+    public void TextAndPictureSubtitlesAreNotComparedForForced()
+    {
+        // A full SRT (1000 cues) next to a full PGS (4500 packets, about two per caption): both are full.
+        var file = Media(Video(), Audio(1, "ger"), Sub(2, "ger", frames: 1000), Sub(3, "ger", codec: "hdmv_pgs_subtitle", frames: 4500));
+        var selection = TrackSelection.Select(file, LanguageMode.GermanElseOriginal, null);
+        Assert.All(selection.Subtitles, s => Assert.False(s.Forced));
+    }
+
+    [Fact]
     public void ForcedInTheTitleCounts()
     {
         // TinkerBell: "de--forced--".

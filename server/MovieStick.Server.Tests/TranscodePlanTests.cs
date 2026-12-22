@@ -4,9 +4,9 @@ namespace MovieStick.Server.Tests;
 
 public class TranscodePlanTests
 {
-    private static MediaInfo Media(string codec, int width, int height, long sizeBytes, double seconds = 7200, string pixelFormat = "yuv420p", string? transfer = "bt709") =>
+    private static MediaInfo Media(string codec, int width, int height, long sizeBytes, double seconds = 7200, string pixelFormat = "yuv420p", string? transfer = "bt709", string? fieldOrder = "progressive") =>
         new(seconds, sizeBytes, [
-            new MediaStream(0, "video", codec, null, null, true, false, false, false, width, height, pixelFormat, transfer),
+            new MediaStream(0, "video", codec, null, null, true, false, false, false, width, height, pixelFormat, transfer, FieldOrder: fieldOrder),
             new MediaStream(1, "audio", "ac3", "ger", null, true, false, false, false, Channels: 6),
         ]);
 
@@ -84,6 +84,16 @@ public class TranscodePlanTests
         var plan = Plan(Media(codec, 1920, 1080, 10_000_000_000, pixelFormat: pixelFormat));
         Assert.Equal(gpu, plan.Arguments.Contains("-hwaccel"));
         Assert.Equal(!gpu, plan.Arguments.Any(a => a.Contains("hwupload", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void InterlacedVideoIsDeinterlaced()
+    {
+        var dvd = Media("mpeg2video", 720, 576, 4_000_000_000, fieldOrder: "tt");
+        Assert.Contains(Plan(dvd).Arguments, a => a.StartsWith("vpp_qsv=deinterlace=2:w=720:h=576", StringComparison.Ordinal));
+        Assert.Contains(Plan(dvd, hardware: false).Arguments, a => a.StartsWith("bwdif,scale=", StringComparison.Ordinal));
+        Assert.Contains(Plan(Media("h264", 1920, 1080, 10_000_000_000)).Arguments, a => a.StartsWith("scale_qsv=", StringComparison.Ordinal));
+        Assert.False(Plan(Media("hevc", 1920, 1080, 800_000_000, fieldOrder: "bb")).CopiesVideo);
     }
 
     [Fact]

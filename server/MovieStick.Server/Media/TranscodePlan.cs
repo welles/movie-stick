@@ -44,7 +44,10 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
             var size = $"w={width}:h={height}:format=nv12";
             // Frames decoded in software are uploaded to the GPU first.
             var upload = DecodesOnGpu(video) ? "" : hdr ? "format=p010le,hwupload=extra_hw_frames=64," : "format=nv12,hwupload=extra_hw_frames=64,";
-            var filter = upload + (hdr ? $"vpp_qsv=tonemap=1:{size}" : $"scale_qsv={size}");
+            // vpp_qsv deinterlaces (advanced mode), tone-maps and scales in one pass; plain scaling otherwise.
+            var filter = upload + (hdr || video.IsInterlaced
+                ? $"vpp_qsv={(video.IsInterlaced ? "deinterlace=2:" : "")}{(hdr ? "tonemap=1:" : "")}{size}"
+                : $"scale_qsv={size}");
             args.AddRange(["-vf", filter, "-c:v", "hevc_qsv", "-preset", "slow"]);
             args.AddRange(capKbps is { } cap
                 ? ["-b:v", $"{cap * 9 / 10}k", "-maxrate", $"{cap}k", "-bufsize", $"{cap * 2}k"]
@@ -53,7 +56,7 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
         else
         {
             // Software (development, CI): libx265, CRF like the quality target.
-            args.AddRange(["-vf", $"scale={width}:{height},format=yuv420p", "-c:v", "libx265", "-preset", "fast", "-x265-params", "log-level=error"]);
+            args.AddRange(["-vf", $"{(video.IsInterlaced ? "bwdif," : "")}scale={width}:{height},format=yuv420p", "-c:v", "libx265", "-preset", "fast", "-x265-params", "log-level=error"]);
             args.AddRange(capKbps is { } cap
                 ? ["-b:v", $"{cap * 9 / 10}k", "-maxrate", $"{cap}k", "-bufsize", $"{cap * 2}k"]
                 : ["-crf", profile.GlobalQuality.ToString(CultureInfo.InvariantCulture)]);
@@ -99,6 +102,7 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
     /// (average rate of the whole file, so a 30 GB 1080p remux is always encoded).</summary>
     public static bool CanCopyVideo(MediaInfo media, MediaStream video, QualityProfile profile) =>
         video.Codec == "hevc"
+        && !video.IsInterlaced
         && !video.IsHdrOrHighBitDepth
         && (video.Width ?? int.MaxValue) <= MaxWidth
         && (video.Height ?? int.MaxValue) <= MaxHeight
