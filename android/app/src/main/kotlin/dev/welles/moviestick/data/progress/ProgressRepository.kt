@@ -51,13 +51,20 @@ class ProgressRepository(
 
     /** Sends what changed here, then takes Jellyfin's state for the other titles on the stick (spec 3.5): per title
      *  the newer one wins (decided by the server). False if the server could not be asked. */
-    suspend fun sync(accountId: String, stickItemIds: Collection<String>): Boolean = syncing.withLock {
+    suspend fun sync(
+        accountId: String,
+        stickItemIds: Collection<String>,
+        /** False once another account logged in: the calls go with the current login, so the sync stops. */
+        isCurrent: () -> Boolean = { true },
+    ): Boolean = syncing.withLock {
         try {
             val sent = mutableSetOf<String>()
             val dirty = local.withLock { store.dirty(accountId) }
                 .filter { it.updatedAt >= ProgressRules.EARLIEST_MILLIS && ProgressRules.isJellyfinId(it.itemId) }
             for (chunk in dirty.chunked(MAX_ITEMS)) {
+                if (!isCurrent()) return@withLock false
                 val states = api.syncProgress(chunk.map { it.toEntry() }).associateBy { it.itemId }
+                if (!isCurrent()) return@withLock false
                 local.withLock {
                     for (entry in chunk) {
                         val current = store.get(accountId, entry.itemId)
@@ -72,7 +79,9 @@ class ProgressRepository(
             val rest = stickItemIds.filter { it !in sent && ProgressRules.isJellyfinId(it) }.distinct()
             for (chunk in rest.chunked(MAX_ITEMS)) {
                 val before = local.withLock { store.getAll(accountId, chunk) }.associateBy { it.itemId }
+                if (!isCurrent()) return@withLock false
                 val states = api.progress(chunk)
+                if (!isCurrent()) return@withLock false
                 local.withLock {
                     for (state in states) {
                         val current = store.get(accountId, state.itemId)

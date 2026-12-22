@@ -63,6 +63,9 @@ class Playback(context: Context, private val container: AppContainer, private va
     var finished by mutableStateOf(false)
         private set
 
+    /** The screen is on show: only then a title starts by itself (not a next episode after Home was pressed). */
+    var visible = true
+
     private val accountId = container.session.account.value?.userId ?: ""
     private var choiceApplied = false
     private var lastSave = 0L
@@ -126,7 +129,7 @@ class Playback(context: Context, private val container: AppContainer, private va
             .build()
         player.setMediaItem(MediaItem.fromUri(title.videoUri), startSeconds * 1000)
         player.prepare()
-        player.play()
+        player.playWhenReady = visible
     }
 
     fun togglePlay() {
@@ -276,6 +279,9 @@ class Playback(context: Context, private val container: AppContainer, private va
 
     /** At the end of the screen: the last position is saved, then synced if the app is at home. */
     fun close() {
+        visible = false
+        cancelCountdown()
+        player.pause()
         if (message == null) save()
         container.syncProgress()
     }
