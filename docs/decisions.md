@@ -42,3 +42,19 @@ Getestet auf dem Server (i7-14700, UHD 770) mit dem `jellyfin-ffmpeg` des Jellyf
 - **Rate Control**: `-global_quality` allein ergibt ICQ. Mit `-maxrate` ohne `-b:v` fällt `hevc_qsv` still auf CQP mit festem QP zurück; deshalb keine Obergrenze im ersten Durchlauf, sondern Prüfung danach und notfalls ein zweiter Durchlauf mit fester Bitrate (VBR).
 - **Springen mit `-ss` vor der Eingabe** landet bei QSV-Decodierung an anderer Stelle als bei Software; für ganze Dateien egal, für Tests aus einer exakt geschnittenen Referenz encodieren.
 - Nicht getestet: Animation, sehr körnige alte Filme, HDR (keine in der Stichprobe).
+
+## Aufträge und Transcodieren (Schritt 3)
+
+- **Variante = Datei** (Item, Stufe, Sprachen, Profilversion), von allen Geräten geteilt; **Auftrag = Wunsch eines Geräts**. Ein Item, das ein Gerät schon hat oder erwartet (in irgendeiner Stufe), wird beim erneuten Auswählen übersprungen; `POST /api/stick/removed` gibt es wieder frei.
+- **Abbrechen** löscht den Auftrag; wartet niemand mehr auf eine unfertige Datei, wird sie verworfen (laufendes ffmpeg wird beendet). Fertige Dateien bleiben im Cache.
+- **Warteschlange reihum**: Das Gerät, das am längsten nicht dran war, kommt zuerst, jedes Gerät in der Reihenfolge seiner Auswahl. Der Stand liegt nur im Speicher; nach einem Neustart beginnt die Reihe neu.
+- **Cache-Grenze** (`MovieStick__Cache__MaxGigabytes`, 500): Nach jeder fertigen Datei werden Dateien entfernt, auf die kein offener Auftrag mehr wartet, am längsten unbenutzte zuerst. Ein schon heruntergeladener Auftrag behält dann keine Datei mehr (`variantId` null).
+- **Zweiter Durchlauf mit fester Bitrate** (VBR, 90 % der Obergrenze, `maxrate` = Obergrenze), wenn das Video im ersten Durchlauf darüber lag; siehe CQP-Falle oben.
+- **Downmix**: 5.1 und 7.1 nach Kanalposition, Mitte (Dialog) mit 0,7, Front 0,5, Surround 0,35 bzw. 2 × 0,25, ohne LFE. Muss noch angehört werden.
+- **Erzwungene Bild-Untertitel** anhand der Statistik-Tags von mkvmerge (`NUMBER_OF_FRAMES`); kein Durchlesen der Datei. Am echten „The Fall Guy“ geprüft: Deutsch 82 Einblendungen (erzwungen) gegen 4173 und 6067.
+- **Sammlungen in `item.json`**: nur die Sammlung, über die der Film ausgewählt wurde. Wer einen Film einzeln wählt, sieht ihn auf dem Stick nicht unter der Sammlung (Jellyfin hat keine schnelle Abfrage „Sammlungen eines Films“).
+- **Größenschätzung** schon beim Auswählen aus Jellyfins Spurliste (dieselben Regeln), ohne die Datei zu lesen; genaue Größe nach dem Transcodieren.
+- **Image**: `jellyfin-ffmpeg7` (7.1.4, Ubuntu noble) aus Jellyfins Paketquelle; bringt den Intel-Treiber `iHD` selbst mit, braucht keine Gruppe für `/dev/dri/renderD128`.
+- **`--plan`** gibt die ffmpeg-Argumente für eine ffprobe-JSON aus, ohne etwas zu starten (zum Ausprobieren auf dem Server).
+- **Erprobt auf dem Server** (Argumente aus `--plan`, ausgeführt mit Jellyfins ffmpeg): „The Crown“ S03E06 (56 min, 1,95 GB) in 9,5 min zu 239 MB, Spuren und Markierungen wie geplant.
+- **Offen**: Gleiche Tonfassung in zwei Formaten (z. B. Deutsch 7.1 TrueHD und 5.1 AC3) wird nach der Regel „alle Spuren“ doppelt übernommen.

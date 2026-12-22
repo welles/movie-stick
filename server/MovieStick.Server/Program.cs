@@ -14,6 +14,10 @@ if (args.Contains("--healthcheck"))
 {
     return await HealthCheck.RunAsync();
 }
+if (args.Contains("--plan"))
+{
+    return DevTools.Plan(args);
+}
 
 var builder = WebApplication.CreateBuilder(args);
 var options = builder.Configuration.GetSection(MovieStickOptions.Section).Get<MovieStickOptions>() ?? new MovieStickOptions();
