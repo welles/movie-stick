@@ -11,7 +11,7 @@ using MovieStick.Server.Data;
 namespace MovieStick.Server.Data.Migrations
 {
     [DbContext(typeof(MovieStickDb))]
-    [Migration("20261222104257_SyncedProgress")]
+    [Migration("20261222104633_SyncedProgress")]
     partial class SyncedProgress
     {
         /// <inheritdoc />
@@ -120,13 +120,16 @@ namespace MovieStick.Server.Data.Migrations
                     b.Property<string>("JellyfinUserId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DeviceId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ItemId")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("TEXT");
 
-                    b.HasKey("JellyfinUserId", "ItemId");
+                    b.HasKey("JellyfinUserId", "DeviceId", "ItemId");
 
                     b.ToTable("synced_progress", (string)null);
                 });
