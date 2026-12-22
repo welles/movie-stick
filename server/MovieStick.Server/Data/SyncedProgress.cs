@@ -13,6 +13,9 @@ public sealed class SyncedProgress
     /// corrected since must not shadow real progress after it).</summary>
     public DateTimeOffset UpdatedAt { get; set; }
 
-    /// <summary>That time exactly as the device sent it, to recognise the same state sent again.</summary>
+    /// <summary>The app's own last time exactly as the device sent it, to recognise the same state sent again.</summary>
     public DateTimeOffset SentAt { get; set; }
+
+    /// <summary>Jellyfin's time of the last state the app was given to take over; sent back, it is no news either.</summary>
+    public DateTimeOffset? AdoptedAt { get; set; }
 }
