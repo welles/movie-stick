@@ -83,8 +83,21 @@ public class TrackSelectionTests
         // Fluch der Karibik 5: two German "Stereo" tracks, the first is default.
         var potc = Media(Video(), Audio(1, "ger", "Stereo"), Audio(2, "ger", "Stereo", isDefault: true), Audio(3, "eng", "Stereo"));
         var selection = TrackSelection.Select(potc, LanguageMode.GermanElseOriginal, "en");
-        Assert.Equal([2, 1], selection.Audio.Select(a => a.SourceIndex));
-        Assert.Equal(["Deutsch", "Deutsch 2"], selection.Audio.Select(a => a.Title));
+        Assert.Equal([2], selection.Audio.Select(a => a.SourceIndex));
+        Assert.Equal(["Deutsch"], selection.Audio.Select(a => a.Title));
+    }
+
+    [Fact]
+    public void SameVersionInTwoFormatsKeepsTheOneWithMostChannels()
+    {
+        // The Fall Guy: German 7.1 TrueHD and German 5.1 AC3.
+        var file = Media(Video(),
+            new MediaStream(1, "audio", "ac3", "deu", "Surround 5.1", true, false, false, false, Channels: 6),
+            new MediaStream(2, "audio", "truehd", "deu", "Surround 7.1", false, false, false, false, Channels: 8),
+            Audio(3, "deu", "Deutsch [Audio Description]"));
+        var selection = TrackSelection.Select(file, LanguageMode.GermanElseOriginal, "en");
+        Assert.Equal([2, 3], selection.Audio.Select(a => a.SourceIndex));
+        Assert.True(selection.Audio[0].Default);
     }
 
     [Fact]
@@ -115,8 +128,8 @@ public class TrackSelectionTests
     {
         var file = Media(Video(), Audio(1, null), Audio(2, "und"));
         var selection = TrackSelection.Select(file, LanguageMode.GermanElseOriginal, null);
-        Assert.Equal([1, 2], selection.Audio.Select(a => a.SourceIndex));
-        Assert.Equal(["Original", "Original 2"], selection.Audio.Select(a => a.Title));
+        Assert.Equal([1], selection.Audio.Select(a => a.SourceIndex));
+        Assert.Equal(["Original"], selection.Audio.Select(a => a.Title));
     }
 
     [Fact]
