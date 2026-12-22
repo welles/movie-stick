@@ -19,7 +19,7 @@ public sealed class AndroidApp(IOptions<MovieStickOptions> options, IWebHostEnvi
     public const string ApkName = "movie-stick.apk";
 
     private readonly Lock gate = new();
-    private (DateTime Written, long Length, AndroidAppInfo Info)? cached;
+    private (DateTime Written, long Length, DateTime VersionWritten, AndroidAppInfo Info)? cached;
 
     // Absolute: files are served by absolute path (a relative one would be looked up in the web root).
     private string Folder => Path.GetFullPath(options.Value.AndroidAppPath is { Length: > 0 } path ? path : Path.Combine(environment.ContentRootPath, "android"));
@@ -32,8 +32,10 @@ public sealed class AndroidApp(IOptions<MovieStickOptions> options, IWebHostEnvi
         var apk = new FileInfo(ApkPath);
         var version = Path.Combine(Folder, "version.json");
         if (!apk.Exists || !File.Exists(version)) return null;
+        var versionWritten = File.GetLastWriteTimeUtc(version);
         lock (gate)
-            if (cached is { } c && c.Written == apk.LastWriteTimeUtc && c.Length == apk.Length) return c.Info;
+            if (cached is { } c && c.Written == apk.LastWriteTimeUtc && c.Length == apk.Length && c.VersionWritten == versionWritten)
+                return c.Info;
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(version));
@@ -44,7 +46,7 @@ public sealed class AndroidApp(IOptions<MovieStickOptions> options, IWebHostEnvi
                 root.GetProperty("versionName").GetString() ?? "",
                 apk.Length,
                 Convert.ToHexStringLower(SHA256.HashData(stream)));
-            lock (gate) cached = (apk.LastWriteTimeUtc, apk.Length, info);
+            lock (gate) cached = (apk.LastWriteTimeUtc, apk.Length, versionWritten, info);
             return info;
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException

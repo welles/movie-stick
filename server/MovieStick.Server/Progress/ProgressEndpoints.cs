@@ -14,6 +14,8 @@ internal static class ProgressEndpoints
     /// <summary>A week: longer than any film, far below an overflow of the ticks Jellyfin stores.</summary>
     public const long MaxPositionSeconds = 7 * 24 * 3600;
 
+    private static readonly TimeSpan ClockTolerance = TimeSpan.FromMinutes(5);
+
     /// <summary>One sync per device at a time: two at once (a retry) would both add the same mark. Other devices are
     /// not held up.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> SyncLocks = new();
@@ -74,9 +76,13 @@ internal static class ProgressEndpoints
                     // News from the app only if it is not the state it sent before (same device time) and newer than the
                     // mark; else Jellyfin's state holds, also when Jellyfin cleared its date ("mark as unwatched").
                     var known = synced.GetValueOrDefault(entry.ItemId);
-                    var appHasNews = known is null || (entry.UpdatedAt != known.SentAt && effective > known.UpdatedAt);
-                    // Watched means "from the start next time", as in Jellyfin.
-                    var position = entry.Played ? 0 : entry.PositionSeconds;
+                    // A little tolerance: after a sync with a clock that ran ahead the mark is the server's time, and a
+                    // corrected device clock may be slightly behind it.
+                    var appHasNews = known is null || (entry.UpdatedAt != known.SentAt && effective > known.UpdatedAt - ClockTolerance);
+                    // The app's state as it is (spec 3.5): it sets "watched" and position 0 at the end of a title, keeps
+                    // "watched" with a position while watching it again (as Jellyfin does), and clears "watched" only
+                    // when someone marks the title as unwatched.
+                    var position = entry.PositionSeconds;
 
                     if (!appHasNews || (jellyfinTime is not null && jellyfinTime >= effective))
                     {
@@ -87,15 +93,12 @@ internal static class ProgressEndpoints
                         result.Add(FromJellyfin(item, same ? "same" : "jellyfin"));
                         continue;
                     }
-                    // Watching part of a title again that Jellyfin has as watched keeps it watched (as Jellyfin does); only
-                    // an explicit "unwatched" (not watched, position 0) clears it.
-                    var played = entry.Played || (entry.PositionSeconds > 0 && data?.Played == true);
                     await jellyfin.UpdateUserDataAsync(device.Jellyfin, device.UserId, entry.ItemId,
-                        position * TimeSpan.TicksPerSecond, played, effective, ct);
+                        position * TimeSpan.TicksPerSecond, entry.Played, effective, ct);
                     // Saved per title right after Jellyfin took it: a later failure does not lose the marks of the earlier ones.
                     Remember(entry, effective);
                     await db.SaveChangesAsync(CancellationToken.None);
-                    result.Add(new ProgressState(entry.ItemId, position, played, effective, "app"));
+                    result.Add(new ProgressState(entry.ItemId, position, entry.Played, effective, "app"));
                 }
 
                 void Remember(ProgressEntry entry, DateTimeOffset effective)

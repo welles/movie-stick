@@ -54,11 +54,12 @@ public class ProgressTests
     }
 
     [Fact]
-    public async Task WatchedStartsFromTheBeginningNextTime()
+    public async Task WatchedIsMirroredToJellyfin()
     {
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
-        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 8800, played = true, updatedAt = Morning });
+        // At the end of a title the app sets watched and position 0 (spec 3.5).
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = true, updatedAt = Morning });
 
         Assert.Equal(0, result.Single()!["positionSeconds"]!.GetValue<long>());
         Assert.True(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
@@ -82,7 +83,7 @@ public class ProgressTests
     {
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
-        var watched = new { itemId = FakeJellyfin.MovieId, positionSeconds = 8800, played = true, updatedAt = Morning };
+        var watched = new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = true, updatedAt = Morning };
         await SyncAsync(client, watched);
 
         // At home someone marks it unwatched: Jellyfin clears its date.
@@ -147,11 +148,11 @@ public class ProgressTests
     }
 
     [Fact]
-    public async Task WatchedWithItsLastPositionIsTheSameAsWatchedInJellyfin()
+    public async Task SameStateSentAgainIsSame()
     {
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
-        var watched = new { itemId = FakeJellyfin.MovieId, positionSeconds = 8800, played = true, updatedAt = Morning };
+        var watched = new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = true, updatedAt = Morning };
         await SyncAsync(client, watched);
         var again = await SyncAsync(client, watched);
         Assert.Equal("same", again.Single()!["source"]!.GetValue<string>());
@@ -163,11 +164,18 @@ public class ProgressTests
         using var app = new TestApp();
         var client = await app.LoggedInClientAsync();
         app.Jellyfin.UserData[FakeJellyfin.MovieId] = JellyfinState(0, true, Morning.AddDays(-300));
-        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 1200, played = false, updatedAt = Morning });
-
+        // The app keeps "watched" while watching it again, with a position (as Jellyfin does).
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 1200, played = true, updatedAt = Morning });
         Assert.True(result.Single()!["played"]!.GetValue<bool>());
         Assert.True(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
         Assert.Equal(1200, app.Jellyfin.UserData[FakeJellyfin.MovieId]["PlaybackPositionTicks"]!.GetValue<long>() / TimeSpan.TicksPerSecond);
+
+        // Watched on: the position moves on, still watched.
+        var later = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 2400, played = true, updatedAt = Morning.AddMinutes(30) });
+        Assert.Equal(2400, later.Single()!["positionSeconds"]!.GetValue<long>());
+        Assert.Equal(2400, app.Jellyfin.UserData[FakeJellyfin.MovieId]["PlaybackPositionTicks"]!.GetValue<long>() / TimeSpan.TicksPerSecond);
+        var again = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 2400, played = true, updatedAt = Morning.AddMinutes(30) });
+        Assert.Equal("same", again.Single()!["source"]!.GetValue<string>());
 
         // An explicit "unwatched" from the app clears it.
         await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = false, updatedAt = Morning.AddHours(1) });
