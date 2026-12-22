@@ -36,8 +36,7 @@ public sealed class MovieStickDb(DbContextOptions<MovieStickDb> options) : DbCon
         model.Entity<SyncedProgress>(synced =>
         {
             synced.ToTable("synced_progress");
-            synced.HasKey(s => new { s.DeviceId, s.ItemId });
-            synced.HasOne(s => s.Device).WithMany().HasForeignKey(s => s.DeviceId).OnDelete(DeleteBehavior.Cascade);
+            synced.HasKey(s => new { s.JellyfinUserId, s.ItemId });
         });
 
         model.Entity<Job>(job =>

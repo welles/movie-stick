@@ -15,19 +15,13 @@ namespace MovieStick.Server.Data.Migrations
                 name: "synced_progress",
                 columns: table => new
                 {
-                    DeviceId = table.Column<string>(type: "TEXT", nullable: false),
+                    JellyfinUserId = table.Column<string>(type: "TEXT", nullable: false),
                     ItemId = table.Column<string>(type: "TEXT", nullable: false),
                     UpdatedAt = table.Column<DateTimeOffset>(type: "TEXT", nullable: false)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_synced_progress", x => new { x.DeviceId, x.ItemId });
-                    table.ForeignKey(
-                        name: "FK_synced_progress_devices_DeviceId",
-                        column: x => x.DeviceId,
-                        principalTable: "devices",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
+                    table.PrimaryKey("PK_synced_progress", x => new { x.JellyfinUserId, x.ItemId });
                 });
         }
 

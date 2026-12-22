@@ -92,23 +92,27 @@ public sealed partial record TrackSelection(MediaStream Video, IReadOnlyList<Sel
     {
         var name = Languages.Name(language);
         // One normal track per language: several are the same version in different formats (7.1 TrueHD and 5.1 AC3),
-        // which become the same stereo track. Kept: most channels, then the default, then the first.
-        var main = tracks.Where(t => Kind(t.Title) == AudioKind.Normal)
+        // which become the same stereo track. Kept: most channels, then the default, then the first. Untagged tracks
+        // may be different languages: all of them stay.
+        var normal = tracks.Where(t => Kind(t.Title) == AudioKind.Normal)
             .OrderByDescending(t => t.Channels ?? 0)
             .ThenByDescending(t => t.Default)
-            .FirstOrDefault();
+            .ToList();
+        var main = normal.FirstOrDefault();
         var ordered = new List<MediaStream>();
         if (main is not null) ordered.Add(main);
+        if (language is null) ordered.AddRange(tracks.Where(t => Kind(t.Title) == AudioKind.Normal && t != main));
         ordered.AddRange(tracks.Where(t => Kind(t.Title) == AudioKind.AudioDescription));
         ordered.AddRange(tracks.Where(t => Kind(t.Title) == AudioKind.Commentary));
 
+        var number = 0;
         foreach (var track in ordered)
         {
             var title = Kind(track.Title) switch
             {
                 AudioKind.AudioDescription => $"{name} – Audiodeskription",
                 AudioKind.Commentary => $"{name} – Kommentar",
-                _ => name,
+                _ => ++number == 1 ? name : $"{name} {number}",
             };
             yield return new SelectedTrack(track.Index, language, title, Default: first && track == main);
         }
