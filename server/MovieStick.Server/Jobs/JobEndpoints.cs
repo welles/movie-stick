@@ -134,8 +134,18 @@ internal static class JobEndpoints
             if (variant is not { State: VariantState.Ready, FilePath: { } path })
                 return Results.Conflict(new ApiError("not_ready", "Die Datei ist noch nicht fertig."));
             await db.Variants.Where(v => v.Id == id).ExecuteUpdateAsync(v => v.SetProperty(x => x.LastUsedAt, time.GetUtcNow()), ct);
-            // Range requests let the app resume an interrupted download (spec 3.2).
-            return Results.File(path, "video/x-matroska", enableRangeProcessing: true);
+            // Opened while the lock is held: an eviction right after cannot pull the file away (an open file stays
+            // readable on Linux until it is closed). Range requests let the app resume a download (spec 3.2).
+            FileStream stream;
+            try
+            {
+                stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, useAsync: true);
+            }
+            catch (FileNotFoundException)
+            {
+                return Results.Conflict(new ApiError("not_ready", "Die Datei ist noch nicht fertig."));
+            }
+            return Results.Stream(stream, "video/x-matroska", enableRangeProcessing: true);
         }, ct));
 
         variants.MapGet("/{id}/item", async (string id, HttpContext context, MovieStickDb db, CancellationToken ct) =>
