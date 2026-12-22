@@ -110,6 +110,43 @@ public class ProgressTests
     }
 
     [Fact]
+    public async Task FutureStateSentAgainDoesNotBeatLaterPlaybackInJellyfin()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        // The tablet's clock is three days ahead.
+        var ahead = new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = DateTimeOffset.UtcNow.AddDays(3) };
+        await SyncAsync(client, ahead);
+
+        // Then someone watches on at home on the TV.
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = JellyfinState(4000, false, DateTimeOffset.UtcNow);
+        var result = await SyncAsync(client, ahead);
+
+        Assert.Equal("jellyfin", result.Single()!["source"]!.GetValue<string>());
+        Assert.Equal(4000, app.Jellyfin.UserData[FakeJellyfin.MovieId]["PlaybackPositionTicks"]!.GetValue<long>() / TimeSpan.TicksPerSecond);
+    }
+
+    [Fact]
+    public async Task WatchedWithItsLastPositionIsTheSameAsWatchedInJellyfin()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        var watched = new { itemId = FakeJellyfin.MovieId, positionSeconds = 8800, played = true, updatedAt = Morning };
+        await SyncAsync(client, watched);
+        var again = await SyncAsync(client, watched);
+        Assert.Equal("same", again.Single()!["source"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AbsurdPositionsAreRejected()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        var response = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 1_000_000_000_000L, played = false, updatedAt = Morning } } });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task ReadsSeveralTitlesAtOnce()
     {
         using var app = new TestApp();

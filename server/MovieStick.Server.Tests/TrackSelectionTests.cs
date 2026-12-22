@@ -128,8 +128,9 @@ public class TrackSelectionTests
     {
         var file = Media(Video(), Audio(1, null), Audio(2, "und"));
         var selection = TrackSelection.Select(file, LanguageMode.GermanElseOriginal, null);
-        Assert.Equal([1], selection.Audio.Select(a => a.SourceIndex));
-        Assert.Equal(["Original"], selection.Audio.Select(a => a.Title));
+        // Untagged tracks may be different languages: all stay.
+        Assert.Equal([1, 2], selection.Audio.Select(a => a.SourceIndex));
+        Assert.Equal(["Original", "Original 2"], selection.Audio.Select(a => a.Title));
     }
 
     [Fact]

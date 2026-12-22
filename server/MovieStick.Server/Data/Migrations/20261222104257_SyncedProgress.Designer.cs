@@ -11,7 +11,7 @@ using MovieStick.Server.Data;
 namespace MovieStick.Server.Data.Migrations
 {
     [DbContext(typeof(MovieStickDb))]
-    [Migration("20261222094852_SyncedProgress")]
+    [Migration("20261222104257_SyncedProgress")]
     partial class SyncedProgress
     {
         /// <inheritdoc />
@@ -117,7 +117,7 @@ namespace MovieStick.Server.Data.Migrations
 
             modelBuilder.Entity("MovieStick.Server.Data.SyncedProgress", b =>
                 {
-                    b.Property<string>("DeviceId")
+                    b.Property<string>("JellyfinUserId")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ItemId")
@@ -126,7 +126,7 @@ namespace MovieStick.Server.Data.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("TEXT");
 
-                    b.HasKey("DeviceId", "ItemId");
+                    b.HasKey("JellyfinUserId", "ItemId");
 
                     b.ToTable("synced_progress", (string)null);
                 });
@@ -227,17 +227,6 @@ namespace MovieStick.Server.Data.Migrations
                     b.Navigation("Device");
 
                     b.Navigation("Variant");
-                });
-
-            modelBuilder.Entity("MovieStick.Server.Data.SyncedProgress", b =>
-                {
-                    b.HasOne("MovieStick.Server.Data.Device", "Device")
-                        .WithMany()
-                        .HasForeignKey("DeviceId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Device");
                 });
 
             modelBuilder.Entity("MovieStick.Server.Data.Variant", b =>
