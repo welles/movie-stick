@@ -20,6 +20,9 @@ class DownloadCorruptException(message: String) : Exception(message)
 /** The rest of the file does not fit on the stick; the part already there stays for later. */
 class StickFullException : Exception("Not enough space on the stick")
 
+/** The video's name is taken by another title's video (without json): it is not replaced. */
+class ForeignVideoException(name: String) : java.io.IOException("$name belongs to another title")
+
 /** The job was cancelled during the transfer; its part file is deleted. */
 class DownloadCancelledException : Exception("Cancelled")
 
@@ -54,6 +57,8 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         isCancelled: () -> Boolean = { false },
         /** The title is complete on the stick (its json written), called before the server is told. */
         onStored: () -> Unit = {},
+        /** Called before anything of the title is written to the stick. */
+        onWriting: () -> Unit = {},
     ) =
         withContext(Dispatchers.IO) {
             val variantId = job.variantId ?: throw ApiException("not_ready", "Die Datei ist noch nicht fertig.")
@@ -78,7 +83,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                     sha256(writer, video).equals(item.sha256, ignoreCase = true)
                 ) {
                     // Checked and renamed, but stopped before its (new) json: taken as it is instead of loaded again.
-                    finish(job, item, place, root, writer, onStored)
+                    finish(job, item, place, root, writer, onStored, onWriting)
                     return@withContext
                 }
                 // A video without json that is not this file: maybe another device's, just before its json. Never
@@ -88,12 +93,12 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                     continue
                 }
                 // Only an older version of this very title (its json says so) is replaced, never another's video.
-                if (video != null && !same) throw java.io.IOException("${place.videoName} belongs to another title")
+                if (video != null && !same) throw ForeignVideoException(place.videoName)
                 break
             }
 
             val part = try {
-                transfer(variantId, item, place, writer, onProgress, freeBytes, isCancelled)
+                transfer(variantId, item, place, writer, onProgress, freeBytes, isCancelled, onWriting)
             } catch (e: StickFullException) {
                 // No empty folders left of a title that did not fit.
                 removeIfEmpty(place.folder, writer)
@@ -107,14 +112,17 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             }
             video?.let { writer.delete(it) }
             writer.rename(part, place.videoName)
-            finish(job, item, place, root, writer, onStored)
+            finish(job, item, place, root, writer, onStored, onWriting)
         }
 
     private fun removeIfEmpty(folder: StickNode, writer: StickWriter) {
         if (folder.children().isEmpty()) writer.delete(folder)
     }
 
-    private suspend fun finish(job: JobInfo, item: StickItem, place: Place, root: StickNode, writer: StickWriter, onStored: () -> Unit) {
+    private suspend fun finish(
+        job: JobInfo, item: StickItem, place: Place, root: StickNode, writer: StickWriter, onStored: () -> Unit, onWriting: () -> Unit,
+    ) {
+        onWriting()
         writer.writeText(place.folder, place.metadataName, json.encodeToString(StickItem.serializer(), item))
         onStored()
         decorate(item, place, root, writer)
@@ -174,6 +182,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         onProgress: (Long, Long) -> Unit,
         freeBytes: () -> Long?,
         isCancelled: () -> Boolean,
+        onWriting: () -> Unit,
     ): StickNode {
         val partName = StickIndexer.partName(place.videoName, deviceId)
         var part = place.folder.child(partName)
@@ -182,6 +191,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         val missing = item.sizeBytes - (part?.length?.takeIf { it <= item.sizeBytes } ?: 0)
         val free = freeBytes()
         if (missing > 0 && free != null && free < missing + SPACE_MARGIN) throw StickFullException()
+        onWriting()
         val digest = MessageDigest.getInstance("SHA-256")
         var offset = 0L
         if (part != null) {

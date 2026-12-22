@@ -169,11 +169,17 @@ class DownloadRunner(
             clean(jobs, ready)
         }
 
-        val (root, writer) = try {
+        val opened = try {
             stick.openForWriting()
         } catch (e: Exception) {
             null
-        } ?: return done(if (jobs.any { it.state == "ready" }) NOT_WRITABLE else null)
+        }
+        if (opened == null) {
+            // Files still to come: look again, the state may not change by itself (a failed read keeps the last).
+            if (openJobs) scheduler.later(1.minutes)
+            return done(NOT_WRITABLE)
+        }
+        val (root, writer) = opened
         pause(null)
 
         val skip = mutableSetOf<String>()
@@ -199,6 +205,8 @@ class DownloadRunner(
                     },
                     freeBytes = { stick.freeBytes() },
                     isCancelled = { next.id in cancelled },
+                    // A title written now is missing from what was read before.
+                    onWriting = { stick.invalidate() },
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -244,7 +252,13 @@ class DownloadRunner(
                 skip += next.id
                 // Full meanwhile (free space unknown before, or the margin too small): a pause, not a failure of
                 // this title, so it goes on by itself once there is space.
-                if (isNoSpace(e)) full = true else fail(next.id, "Ließ sich nicht auf den Stick schreiben.")
+                if (isNoSpace(e)) {
+                    full = true
+                    // Not tried again on every poll until the free space grows.
+                    stick.freeBytes()?.let { tooBig[next.id] = it }
+                } else {
+                    fail(next.id, "Ließ sich nicht auf den Stick schreiben.")
+                }
             }
             // The library shows a new title; nothing written, nothing to read again.
             if (wrote) stick.scan()
@@ -267,6 +281,8 @@ class DownloadRunner(
     }
 
     private fun isNoSpace(e: Exception): Boolean {
+        // The name is another title's: whatever the free space.
+        if (generateSequence(e as Throwable) { it.cause }.take(5).any { it is ForeignVideoException }) return false
         val free = stick.freeBytes()
         if (free != null) return free < NO_SPACE_BELOW
         return generateSequence(e as Throwable) { it.cause }.take(5).any { cause ->

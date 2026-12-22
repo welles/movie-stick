@@ -114,6 +114,7 @@ class DownloadRunnerTest {
         var scanWorks = true
         var scans = 0
         override var lastRead = 0L
+        override fun invalidate() { lastRead = 0 }
         override suspend fun scan(): Boolean {
             scans++
             if (!scanWorks) {

@@ -23,7 +23,8 @@ class DownloadScheduler(context: Context) : DownloadTrigger {
         // A waiting worker runs again within 30 s: no queue of runs behind it.
         if (DownloadWorker.waiting.get()) {
             DownloadWorker.kicked.set(true)
-            return
+            // Still waiting: it runs again by itself. Ended meanwhile (and saw no kick): a run of its own.
+            if (DownloadWorker.waiting.get()) return
         }
         work.enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request(Duration.ZERO))
     }
