@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using MovieStick.Server.Auth;
+using MovieStick.Server.Data;
 using MovieStick.Server.Jellyfin;
 
 namespace MovieStick.Server.Progress;
@@ -32,13 +34,22 @@ internal static class ProgressEndpoints
             return Results.Ok(items.Select(i => FromJellyfin(i, "jellyfin")).ToList());
         });
 
-        progress.MapPost("/", async (SyncRequest body, HttpContext context, JellyfinClient jellyfin, CancellationToken ct) =>
+        progress.MapPost("/", async (SyncRequest body, HttpContext context, JellyfinClient jellyfin, MovieStickDb db, TimeProvider time, CancellationToken ct) =>
         {
-            if (body.Items is null || body.Items.Count > MaxItems || !body.Items.All(i => JellyfinIds.IsValid(i.ItemId) && i.PositionSeconds >= 0))
+            if (body.Items is null || body.Items.Count > MaxItems
+                || !body.Items.All(i => i is not null && JellyfinIds.IsValid(i.ItemId) && i.PositionSeconds >= 0 && i.UpdatedAt != default))
                 return Results.BadRequest(new ApiError("invalid_request", "Ungültige Titel."));
             var device = context.Device();
+            // A device clock that runs ahead must not win against everything that happens until then.
+            var now = time.GetUtcNow();
             // The last change per title, if the app sends one twice.
-            var entries = body.Items.GroupBy(i => i.ItemId).Select(g => g.MaxBy(i => i.UpdatedAt)!).ToList();
+            var entries = body.Items
+                .Select(i => i.UpdatedAt > now ? i with { UpdatedAt = now } : i)
+                .GroupBy(i => i.ItemId).Select(g => g.MaxBy(i => i.UpdatedAt)!).ToList();
+            var itemIds = entries.Select(e => e.ItemId).ToList();
+            var synced = await db.SyncedProgress
+                .Where(s => s.DeviceId == device.Device.Id && itemIds.Contains(s.ItemId))
+                .ToDictionaryAsync(s => s.ItemId, ct);
             var current = (await jellyfin.GetUserDataAsync(device.Jellyfin, device.UserId, entries.Select(e => e.ItemId).ToList(), ct))
                 .ToDictionary(i => i.Id);
 
@@ -49,8 +60,18 @@ internal static class ProgressEndpoints
                 if (!current.TryGetValue(entry.ItemId, out var item)) continue;
                 var data = item.UserData;
                 var jellyfinTime = data?.LastPlayedDate;
-                if (jellyfinTime is not null && jellyfinTime >= entry.UpdatedAt)
+                // News from the app only if newer than what it sent before (else Jellyfin's state holds, also when
+                // Jellyfin cleared its date, e.g. "mark as unwatched"), and newer than Jellyfin's last playback.
+                var known = synced.GetValueOrDefault(entry.ItemId);
+                var appHasNews = known is null || entry.UpdatedAt > known.UpdatedAt;
+                if (known is null)
+                    db.SyncedProgress.Add(new SyncedProgress { DeviceId = device.Device.Id, ItemId = entry.ItemId, UpdatedAt = entry.UpdatedAt });
+                else if (appHasNews)
+                    known.UpdatedAt = entry.UpdatedAt;
+
+                if (!appHasNews || (jellyfinTime is not null && jellyfinTime >= entry.UpdatedAt))
                 {
+                    data ??= new UserItemData(false, 0, null);
                     var same = data!.Played == entry.Played && TicksToSeconds(data.PlaybackPositionTicks) == entry.PositionSeconds;
                     result.Add(FromJellyfin(item, same ? "same" : "jellyfin"));
                     continue;
@@ -61,6 +82,7 @@ internal static class ProgressEndpoints
                     position * TimeSpan.TicksPerSecond, entry.Played, entry.UpdatedAt, ct);
                 result.Add(new ProgressState(entry.ItemId, position, entry.Played, entry.UpdatedAt, "app"));
             }
+            await db.SaveChangesAsync(ct);
             return Results.Ok(result);
         });
     }

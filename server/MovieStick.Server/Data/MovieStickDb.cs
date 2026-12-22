@@ -7,6 +7,7 @@ public sealed class MovieStickDb(DbContextOptions<MovieStickDb> options) : DbCon
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<Variant> Variants => Set<Variant>();
     public DbSet<Job> Jobs => Set<Job>();
+    public DbSet<SyncedProgress> SyncedProgress => Set<SyncedProgress>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -30,6 +31,13 @@ public sealed class MovieStickDb(DbContextOptions<MovieStickDb> options) : DbCon
             variant.HasIndex(v => new { v.ItemId, v.Quality, v.Languages, v.ProfileVersion }).IsUnique();
             variant.HasIndex(v => v.State);
             variant.Property(v => v.State).HasConversion<string>().HasMaxLength(16);
+        });
+
+        model.Entity<SyncedProgress>(synced =>
+        {
+            synced.ToTable("synced_progress");
+            synced.HasKey(s => new { s.DeviceId, s.ItemId });
+            synced.HasOne(s => s.Device).WithMany().HasForeignKey(s => s.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
 
         model.Entity<Job>(job =>
