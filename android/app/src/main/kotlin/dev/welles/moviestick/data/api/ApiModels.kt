@@ -4,6 +4,10 @@ import kotlinx.serialization.Serializable
 
 // The server's API (server/MovieStick.Server, spec 4.4): JSON in camelCase.
 
+/** The answer of /healthz. */
+@Serializable
+data class Health(val status: String = "", val version: String = "")
+
 @Serializable
 data class ApiError(val error: String = "", val message: String = "")
 

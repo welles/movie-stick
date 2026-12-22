@@ -10,10 +10,12 @@ import dev.welles.moviestick.data.stick.StickState
 
 /** Choosing from Jellyfin (spec 3.2): only at home, logged in, with a stick. The catalog itself follows in step 6. */
 @Composable
-fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean, modifier: Modifier = Modifier) {
+fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean?, modifier: Modifier = Modifier) {
     val stick by app.stick.collectAsStateWithLifecycle()
     val login by containerViewModel { LoginViewModel(it) }.state.collectAsStateWithLifecycle()
     when {
+        // The stored login is still being read (start).
+        loggedIn == null -> Message(modifier, "")
         // A Quick Connect wait stays on screen also if one home check fails meanwhile.
         !loggedIn && login is LoginFlow.State.QuickConnect -> LoginScreen(modifier)
         place == Place.Away -> Message(modifier, "Nur zu Hause")

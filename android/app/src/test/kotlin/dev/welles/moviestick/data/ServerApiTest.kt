@@ -76,4 +76,15 @@ class ServerApiTest {
             assertEquals("unreachable", e.code)
         }
     }
+
+    @Test
+    fun onlyThisServerCountsAsHome() = runTest {
+        suspend fun reachable(status: HttpStatusCode, body: String, headers: io.ktor.http.Headers = json) =
+            ServerApi(ServerApi.httpClient(MockEngine { respond(body, status, headers) }), connection).isReachable()
+        assertTrue(reachable(HttpStatusCode.OK, """{"status":"ok","version":"abc"}"""))
+        // A captive portal or another device at the address.
+        assertFalse(reachable(HttpStatusCode.OK, "<html>Login</html>", headersOf(HttpHeaders.ContentType, "text/html")))
+        assertFalse(reachable(HttpStatusCode.OK, """{"status":"down"}"""))
+        assertFalse(reachable(HttpStatusCode.Found, "", headersOf(HttpHeaders.Location, "http://portal.test/login")))
+    }
 }

@@ -32,6 +32,7 @@ import dev.welles.moviestick.data.stick.StickState
 @Composable
 fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
     val account by app.account.collectAsStateWithLifecycle()
+    val accountLoaded by app.accountLoaded.collectAsStateWithLifecycle()
     val stick by app.stick.collectAsStateWithLifecycle()
     val serverUrl by app.serverUrl.collectAsStateWithLifecycle()
     var advanced by rememberSaveable { mutableStateOf(false) }
@@ -52,7 +53,9 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
         Column(Modifier.widthIn(max = 600.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Section("Konto")
             val current = account
-            if (current != null) {
+            if (!accountLoaded) {
+                Text("…", style = MaterialTheme.typography.bodyLarge)
+            } else if (current != null) {
                 Text(current.userName, style = MaterialTheme.typography.bodyLarge)
                 OutlinedButton(onClick = app::logout) { Text("Abmelden") }
             } else {

@@ -27,9 +27,15 @@ class SessionStore(context: Context) : ServerConnection, LoginStore {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
     private val appContext = context.applicationContext
     private var keysetFailureCounted = false
-    private val aead: Aead by lazy {
+    private val aeadLock = Any()
+    private var aeadInstance: Aead? = null
+
+    /** Opened once; a failed attempt is tried again on the next use. */
+    private val aead: Aead get() = synchronized(aeadLock) { aeadInstance ?: openAead().also { aeadInstance = it } }
+
+    private fun openAead(): Aead {
         AeadConfig.register()
-        try {
+        return try {
             buildAead().also { prefs.edit().remove(KEY_KEYSET_FAILURES).apply() }
         } catch (e: Exception) {
             // A key that is gone for good (lost or invalidated master key, e.g. after an OS update or Keystore reset)
@@ -41,11 +47,15 @@ class SessionStore(context: Context) : ServerConnection, LoginStore {
                 prefs.edit().putInt(KEY_KEYSET_FAILURES, prefs.getInt(KEY_KEYSET_FAILURES, 0) + 1).commit()
             }
             if (prefs.getInt(KEY_KEYSET_FAILURES, 0) < KEYSET_FAILURES_BEFORE_RESET) throw e
-            prefs.edit().remove(KEY_KEYSET_FAILURES).commit()
-            appContext.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
-            prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).commit()
-            buildAead()
+            freshAead()
         }
+    }
+
+    /** Wipes the keyset and the login it protected, and makes a new one. */
+    private fun freshAead(): Aead {
+        prefs.edit().remove(KEY_KEYSET_FAILURES).remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).commit()
+        appContext.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        return buildAead()
     }
 
     private fun buildAead(): Aead = AndroidKeysetManager.Builder()
@@ -64,8 +74,19 @@ class SessionStore(context: Context) : ServerConnection, LoginStore {
     override val deviceName: String = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}"
 
-    private val _account = MutableStateFlow(readAccount())
+    private val _account = MutableStateFlow<Account?>(null)
     val account: StateFlow<Account?> = _account.asStateFlow()
+
+    private val _loaded = MutableStateFlow(false)
+    /** False until [load] has read the stored login; until then the app does not know whether it is logged in. */
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    /** Reads the stored login. Opens the Keystore (IPC, can be slow right after boot): call it off the main thread. */
+    fun load() = synchronized(this) {
+        if (_loaded.value) return
+        _account.value = readAccount()
+        _loaded.value = true
+    }
 
     private val _serverUrl = MutableStateFlow(prefs.getString(KEY_SERVER, null) ?: BuildConfig.DEFAULT_SERVER_URL)
     val serverUrlFlow: StateFlow<String> = _serverUrl.asStateFlow()
@@ -88,10 +109,18 @@ class SessionStore(context: Context) : ServerConnection, LoginStore {
         _serverUrl.value = clean
     }
 
-    /** Throws [java.security.GeneralSecurityException] if the Keystore cannot encrypt. */
-    override fun saveLogin(token: String, account: Account) {
+    /** Throws if the Keystore cannot encrypt, also with a fresh keyset. */
+    override fun saveLogin(token: String, account: Account) = synchronized(this) {
+        val encrypted = try {
+            encrypt(token)
+        } catch (e: Exception) {
+            // A new login replaces the stored one, so there is nothing left to protect: a fresh keyset lets it work
+            // at once if the old key is gone for good (instead of only after more failing starts).
+            synchronized(aeadLock) { aeadInstance = freshAead() }
+            encrypt(token)
+        }
         prefs.edit()
-            .putString(KEY_TOKEN, encrypt(token))
+            .putString(KEY_TOKEN, encrypted)
             .putString(KEY_USER_ID, account.userId)
             .putString(KEY_USER_NAME, account.userName)
             .apply()
@@ -99,7 +128,7 @@ class SessionStore(context: Context) : ServerConnection, LoginStore {
         _account.value = account
     }
 
-    fun clearLogin() {
+    fun clearLogin() = synchronized(this) {
         prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).apply()
         cachedToken = null
         _account.value = null
@@ -111,8 +140,8 @@ class SessionStore(context: Context) : ServerConnection, LoginStore {
         val id = prefs.getString(KEY_USER_ID, null) ?: return null
         val name = prefs.getString(KEY_USER_NAME, null) ?: return null
         val stored = prefs.getString(KEY_TOKEN, null) ?: return null
-        when (decryptResult(stored)) {
-            is Decrypted.Ok -> Unit
+        when (val result = decryptResult(stored)) {
+            is Decrypted.Ok -> cachedToken = result.value
             Decrypted.Invalid -> {
                 prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).apply()
                 return null
