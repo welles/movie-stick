@@ -76,6 +76,7 @@ class Playback(context: Context, private val container: AppContainer, private va
      *  played on a minute from there, or reached the end. */
     private var jumpedTo: Long? = null
     private var countdownJob: Job? = null
+    private var nextJob: Job? = null
 
     init {
         // Subtitles off unless forced ones in the audio's language (spec 6.4): the "default" flag of a subtitle does
@@ -184,13 +185,17 @@ class Playback(context: Context, private val container: AppContainer, private va
 
     fun playNext() {
         val upcoming = next ?: return
-        scope.launch {
+        nextJob?.cancel()
+        nextJob = scope.launch {
             val saved = container.progress.get(accountId, upcoming.id)
             load(upcoming, saved?.takeIf(ProgressRules::inProgress)?.positionSeconds ?: 0)
         }
     }
 
     fun cancelCountdown() {
+        // Also a next episode about to load: "Abbrechen" or leaving wins against it.
+        nextJob?.cancel()
+        nextJob = null
         countdownJob?.cancel()
         countdownJob = null
         countdown = null

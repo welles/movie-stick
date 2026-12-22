@@ -82,8 +82,16 @@ class AppContainer(context: Context) {
                 if (home.place.value != Place.Home) continue
                 // The place may be stale: the token only goes to this server.
                 val ids = (stick.state.value as? StickState.Ready)?.content?.titles?.map { it.id }.orEmpty()
-                // Not reachable: coming home (the place) starts it again; another login: so does the account.
-                if (!api.isReachable()) continue
+                if (!api.isReachable()) {
+                    // Perhaps only a hiccup: the place is checked again (away, it stays away until home again, which
+                    // starts a sync), and while it says home, once more later. Another login starts one itself.
+                    home.check()
+                    retry = scope.launch {
+                        kotlinx.coroutines.delay(PROGRESS_RETRY_MILLIS)
+                        progressRequests.trySend(Unit)
+                    }
+                    continue
+                }
                 val current = { session.account.value?.userId == userId }
                 if (!progress.sync(userId, ids, current) && current()) {
                     // At home, but the server was busy or timed out: again later, not only on the next trigger.
