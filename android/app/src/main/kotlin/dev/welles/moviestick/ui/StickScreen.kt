@@ -103,6 +103,8 @@ private fun StickContentScreen(stick: StickState.Ready, modifier: Modifier) {
 
     Column(modifier.fillMaxSize()) {
         SpaceBar(stick)
+        if (stick.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        val empty = if (stick.refreshing) "Der Stick wird gelesen …" else null
         when {
             openSeries != null -> {
                 val series = content.series.firstOrNull { it.info.jellyfinId == openSeries }
@@ -129,16 +131,16 @@ private fun StickContentScreen(stick: StickState.Ready, modifier: Modifier) {
                     }
                 }
                 when (section) {
-                    Section.Movies -> if (content.movies.isEmpty()) Message(Modifier, "Noch keine Filme auf dem Stick")
+                    Section.Movies -> if (content.movies.isEmpty()) Message(Modifier, empty ?: "Noch keine Filme auf dem Stick")
                     else PosterGrid(content.movies.map { movieTile(it) {} })
-                    Section.Series -> if (content.series.isEmpty()) Message(Modifier, "Noch keine Serien auf dem Stick")
+                    Section.Series -> if (content.series.isEmpty()) Message(Modifier, empty ?: "Noch keine Serien auf dem Stick")
                     else PosterGrid(content.series.map { s ->
                         val count = content.episodes(s.info.jellyfinId).size
                         Tile(s.info.jellyfinId, s.info.name, s.posterUri, subtitle = if (count == 1) "1 Folge" else "$count Folgen") {
                             openSeries = s.info.jellyfinId
                         }
                     })
-                    Section.Collections -> if (content.collections.isEmpty()) Message(Modifier, "Noch keine Sammlungen auf dem Stick")
+                    Section.Collections -> if (content.collections.isEmpty()) Message(Modifier, empty ?: "Noch keine Sammlungen auf dem Stick")
                     else PosterGrid(content.collections.map { c ->
                         val here = c.info.movieIds.count { id -> content.titles.any { it.id == id } }
                         Tile(c.info.jellyfinId, c.info.name, c.posterUri, subtitle = "$here von ${maxOf(c.info.total, here)} Filmen") {

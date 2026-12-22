@@ -1,5 +1,6 @@
 package dev.welles.moviestick.data.session
 
+import dev.welles.moviestick.data.login.LoginStore
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
@@ -22,7 +23,7 @@ data class Account(val userId: String, val userName: String)
 /** Device id, server address and login (spec 4.1). The device token is encrypted with a key in the Android
  *  Keystore; the device id stays for the life of the installation (also across logins), as the server keys the
  *  installation's state by it. */
-class SessionStore(context: Context) : ServerConnection {
+class SessionStore(context: Context) : ServerConnection, LoginStore {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
     private val appContext = context.applicationContext
     private var keysetFailureCounted = false
@@ -55,12 +56,12 @@ class SessionStore(context: Context) : ServerConnection {
         .keysetHandle
         .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
 
-    val deviceId: String = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
+    override val deviceId: String = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
         prefs.edit().putString(KEY_DEVICE_ID, it).apply()
     }
 
     /** Shown in Jellyfin's device list. */
-    val deviceName: String = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+    override val deviceName: String = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         ?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}"
 
     private val _account = MutableStateFlow(readAccount())
@@ -75,8 +76,11 @@ class SessionStore(context: Context) : ServerConnection {
     @Volatile
     private var cachedToken: String? = null
 
+    /** Only while [account] shows a login: after a passing Keystore failure at start the app counts as logged out,
+     *  and then no request carries the token either. */
     override val token: String?
-        get() = cachedToken ?: prefs.getString(KEY_TOKEN, null)?.let { decrypt(it) }?.also { cachedToken = it }
+        get() = if (_account.value == null) null
+        else cachedToken ?: prefs.getString(KEY_TOKEN, null)?.let { decrypt(it) }?.also { cachedToken = it }
 
     fun setServerUrl(url: String) {
         val clean = url.trim().trimEnd('/')
@@ -85,7 +89,7 @@ class SessionStore(context: Context) : ServerConnection {
     }
 
     /** Throws [java.security.GeneralSecurityException] if the Keystore cannot encrypt. */
-    fun saveLogin(token: String, account: Account) {
+    override fun saveLogin(token: String, account: Account) {
         prefs.edit()
             .putString(KEY_TOKEN, encrypt(token))
             .putString(KEY_USER_ID, account.userId)

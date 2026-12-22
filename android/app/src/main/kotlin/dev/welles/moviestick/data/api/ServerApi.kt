@@ -1,5 +1,6 @@
 package dev.welles.moviestick.data.api
 
+import dev.welles.moviestick.data.login.LoginBackend
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -34,7 +35,7 @@ interface ServerConnection {
 }
 
 /** The server's HTTP API (spec 4.4). Every call throws [ApiException] on failure. */
-class ServerApi(private val http: HttpClient, private val connection: ServerConnection) {
+class ServerApi(private val http: HttpClient, private val connection: ServerConnection) : LoginBackend {
 
     /** True if the server answers within [timeoutMillis]: the device is at home (spec 6.1). */
     suspend fun isReachable(timeoutMillis: Long = 3_000): Boolean = try {
@@ -46,13 +47,13 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
 
     suspend fun meta(): Meta = call { http.get(url("/api/meta")) { common() } }
 
-    suspend fun login(request: LoginRequest): LoginResponse =
+    override suspend fun login(request: LoginRequest): LoginResponse =
         call { http.post(url("/api/auth/login")) { common(); json(request) } }
 
-    suspend fun startQuickConnect(request: QuickConnectStartRequest): QuickConnectStartResponse =
+    override suspend fun startQuickConnect(request: QuickConnectStartRequest): QuickConnectStartResponse =
         call { http.post(url("/api/auth/quickconnect")) { common(); json(request) } }
 
-    suspend fun quickConnectState(id: String): QuickConnectState =
+    override suspend fun quickConnectState(id: String): QuickConnectState =
         call { http.get(url("/api/auth/quickconnect/$id")) { common() } }
 
     suspend fun me(): MeResponse = call { http.get(url("/api/auth/me")) { common() } }
@@ -94,7 +95,12 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
             throw ApiException("unreachable", "Der Server ist nicht erreichbar.")
         }
         if (!response.status.isSuccess()) {
-            val error = runCatching { JsonFormat.decodeFromString<ApiError>(response.bodyAsText()) }.getOrNull()
+            val error = try {
+                JsonFormat.decodeFromString<ApiError>(response.bodyAsText())
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
             throw ApiException(
                 error?.error?.ifEmpty { null } ?: "http_${response.status.value}",
                 error?.message?.ifEmpty { null } ?: "Der Server hat einen Fehler gemeldet (${response.status.value}).",

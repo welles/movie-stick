@@ -1,5 +1,6 @@
 package dev.welles.moviestick.ui
 
+import dev.welles.moviestick.data.login.LoginFlow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -14,7 +15,7 @@ fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean, modifier: Modi
     val login by containerViewModel { LoginViewModel(it) }.state.collectAsStateWithLifecycle()
     when {
         // A Quick Connect wait stays on screen also if one home check fails meanwhile.
-        !loggedIn && login is LoginViewModel.State.QuickConnect -> LoginScreen(modifier)
+        !loggedIn && login is LoginFlow.State.QuickConnect -> LoginScreen(modifier)
         place == Place.Away -> Message(modifier, "Nur zu Hause")
         // Not yet known whether at home (just back in the foreground): the login form stays, so nothing typed is lost.
         !loggedIn -> LoginScreen(modifier)

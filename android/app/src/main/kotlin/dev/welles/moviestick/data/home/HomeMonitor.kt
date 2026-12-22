@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** At home or away (spec 6.1). Unknown until the first check. */
 enum class Place { Unknown, Home, Away }
@@ -76,10 +75,5 @@ class HomeMonitor(
         ticker = null
         callback?.let { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         callback = null
-    }
-
-    /** For tests and after a login: wait for a fresh answer. */
-    suspend fun checkNow(): Place = checking.withLock {
-        (if (isServerReachable()) Place.Home else Place.Away).also { _place.value = it }
     }
 }
