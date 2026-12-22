@@ -21,7 +21,8 @@ public sealed class AndroidApp(IOptions<MovieStickOptions> options, IWebHostEnvi
     private readonly Lock gate = new();
     private (DateTime Written, long Length, AndroidAppInfo Info)? cached;
 
-    private string Folder => options.Value.AndroidAppPath is { Length: > 0 } path ? path : Path.Combine(environment.ContentRootPath, "android");
+    // Absolute: files are served by absolute path (a relative one would be looked up in the web root).
+    private string Folder => Path.GetFullPath(options.Value.AndroidAppPath is { Length: > 0 } path ? path : Path.Combine(environment.ContentRootPath, "android"));
 
     public string ApkPath => Path.Combine(Folder, ApkName);
 

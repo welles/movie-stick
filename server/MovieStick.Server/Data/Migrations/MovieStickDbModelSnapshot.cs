@@ -112,6 +112,22 @@ namespace MovieStick.Server.Data.Migrations
                     b.ToTable("jobs", (string)null);
                 });
 
+            modelBuilder.Entity("MovieStick.Server.Data.SyncedProgress", b =>
+                {
+                    b.Property<string>("DeviceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ItemId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("DeviceId", "ItemId");
+
+                    b.ToTable("synced_progress", (string)null);
+                });
+
             modelBuilder.Entity("MovieStick.Server.Data.Variant", b =>
                 {
                     b.Property<string>("Id")
@@ -208,6 +224,17 @@ namespace MovieStick.Server.Data.Migrations
                     b.Navigation("Device");
 
                     b.Navigation("Variant");
+                });
+
+            modelBuilder.Entity("MovieStick.Server.Data.SyncedProgress", b =>
+                {
+                    b.HasOne("MovieStick.Server.Data.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
                 });
 
             modelBuilder.Entity("MovieStick.Server.Data.Variant", b =>

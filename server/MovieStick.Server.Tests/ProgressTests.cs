@@ -6,7 +6,7 @@ namespace MovieStick.Server.Tests;
 
 public class ProgressTests
 {
-    private static readonly DateTimeOffset Morning = new(2027, 1, 5, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Morning = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
     private static JsonObject JellyfinState(long seconds, bool played, DateTimeOffset at) => new()
     {
@@ -75,6 +75,38 @@ public class ProgressTests
             new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = Morning },
             new { itemId = FakeJellyfin.SecondMovieId, positionSeconds = 60, played = false, updatedAt = Morning });
         Assert.Equal([FakeJellyfin.MovieId], result.Select(r => r!["itemId"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task OldStateSentAgainDoesNotUndoMarkAsUnwatched()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        var watched = new { itemId = FakeJellyfin.MovieId, positionSeconds = 8800, played = true, updatedAt = Morning };
+        await SyncAsync(client, watched);
+
+        // At home someone marks it unwatched: Jellyfin clears its date.
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = new JsonObject { ["Played"] = false, ["PlaybackPositionTicks"] = 0L };
+        var result = await SyncAsync(client, watched);
+
+        Assert.Equal("jellyfin", result.Single()!["source"]!.GetValue<string>());
+        Assert.False(result.Single()!["played"]!.GetValue<bool>());
+        Assert.False(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task FutureTimesAreCappedAndInvalidEntriesRejected()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        var future = DateTimeOffset.UtcNow.AddDays(3);
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false, updatedAt = future });
+        Assert.True(result.Single()!["updatedAt"]!.GetValue<DateTimeOffset>() <= DateTimeOffset.UtcNow);
+
+        var missingTime = await client.PostAsJsonAsync("/api/progress", new { items = new[] { new { itemId = FakeJellyfin.MovieId, positionSeconds = 60, played = false } } });
+        Assert.Equal(HttpStatusCode.BadRequest, missingTime.StatusCode);
+        var nullEntry = await client.PostAsync("/api/progress", new StringContent("""{"items":[null]}""", System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, nullEntry.StatusCode);
     }
 
     [Fact]

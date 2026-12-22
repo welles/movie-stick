@@ -35,7 +35,8 @@ public sealed record SelectedTrack(int SourceIndex, string? Language, string Tit
 
 public sealed partial record TrackSelection(MediaStream Video, IReadOnlyList<SelectedTrack> Audio, IReadOnlyList<SelectedTrack> Subtitles, string? OriginalLanguage)
 {
-    /// <summary>Spec 4.2: all audio and subtitle tracks of the chosen languages; the main track of the first language
+    /// <summary>Spec 4.2: per chosen language one normal audio track (most channels) plus audio description and
+    /// commentary, and all subtitles; the main track of the first language
     /// first and default; audio description and commentary last, never default, clearly named.</summary>
     public static TrackSelection Select(MediaInfo media, LanguageMode mode, string? jellyfinOriginalLanguage)
     {
