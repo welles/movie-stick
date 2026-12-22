@@ -36,6 +36,7 @@ public class TranscoderTests
             var video = info.MainVideo!;
             Assert.Equal("hevc", video.Codec);
             Assert.Equal((1920, 1080), (video.Width, video.Height));
+            Assert.True(video.Default);
 
             var audio = info.Streams.Where(s => s.Type == "audio").ToList();
             Assert.Equal(["Deutsch", "Deutsch – Audiodeskription"], audio.Select(a => a.Title));
