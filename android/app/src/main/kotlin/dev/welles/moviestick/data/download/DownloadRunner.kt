@@ -155,8 +155,9 @@ class DownloadRunner(
                     onProgress = { done, total -> _status.update { it.copy(transfer = transfer.copy(done = done, total = total)) } },
                     freeBytes = { stick.freeBytes() },
                     isCancelled = { next.id in cancelled },
+                    // Before the server is told: once it counts as downloaded, the run would not come back to it.
+                    onStored = { placements.put(next.id, ready.content.stickId) },
                 )
-                placements.put(next.id, ready.content.stickId)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: ApiException) {

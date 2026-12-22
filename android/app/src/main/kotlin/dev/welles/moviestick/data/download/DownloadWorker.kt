@@ -30,6 +30,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (waiting.get()) return@coroutineScope Result.success()
         val runner = (applicationContext as MovieStickApp).container.downloads
         var showing = false
+        var waitingHere = false
         val started = System.currentTimeMillis()
 
         suspend fun enterForeground(transfer: Transfer?): Boolean {
@@ -62,11 +63,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     foreground = { transfer -> enterForeground(transfer) },
                 )
                 if (result != RunResult.WAITING) break
-                waiting.set(true)
+                // Another worker that queued for the run meanwhile may wait already: one is enough.
+                if (!waitingHere && !waiting.compareAndSet(false, true)) break
+                waitingHere = true
                 delay(POLL)
             }
         } finally {
-            waiting.set(false)
+            if (waitingHere) waiting.set(false)
             updates.cancel()
         }
         Result.success()

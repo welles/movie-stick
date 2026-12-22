@@ -17,6 +17,8 @@ fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean?, modifier: Mod
     // at home, instead of leaving and coming back at the top.
     val lastKnown = androidx.compose.runtime.remember { arrayOf<Place?>(null) }
     if (place != Place.Unknown) lastKnown[0] = place
+    // The catalog then asks the server nothing until the check answers.
+    val online = place == Place.Home
     @Suppress("NAME_SHADOWING")
     val place = if (place == Place.Unknown && lastKnown[0] == Place.Home) Place.Home else place
     when {
@@ -33,6 +35,6 @@ fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean?, modifier: Mod
         stick == StickState.Missing -> Message(modifier, "Stick einstecken")
         stick == StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
         stick == StickState.Unreadable -> Message(modifier, "Der Stick lässt sich nicht lesen")
-        else -> CatalogScreen(modifier)
+        else -> androidx.compose.runtime.CompositionLocalProvider(LocalOnline provides online) { CatalogScreen(online, modifier) }
     }
 }
