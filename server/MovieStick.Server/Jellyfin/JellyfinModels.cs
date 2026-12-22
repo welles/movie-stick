@@ -15,7 +15,10 @@ public sealed record ItemsResult(List<BaseItem> Items, int TotalRecordCount);
 public sealed record UserItemData(
     bool Played,
     long PlaybackPositionTicks,
-    int? UnplayedItemCount);
+    int? UnplayedItemCount)
+{
+    public DateTimeOffset? LastPlayedDate { get; init; }
+}
 
 /// <summary>A track as Jellyfin knows it (from its own ffprobe run); Index is the stream index in the file.</summary>
 public sealed record JellyfinMediaStream(int Index, string Type)

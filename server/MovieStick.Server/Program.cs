@@ -85,6 +85,7 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok", version = BuildInfo
 app.MapAuthEndpoints();
 MovieStick.Server.App.AppEndpoints.MapAppEndpoints(app);
 app.MapLibraryEndpoints();
+MovieStick.Server.Progress.ProgressEndpoints.MapProgressEndpoints(app);
 app.MapJobEndpoints();
 
 app.Run();
