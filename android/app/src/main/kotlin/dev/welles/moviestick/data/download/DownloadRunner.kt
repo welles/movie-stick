@@ -138,13 +138,21 @@ class DownloadRunner(
         } catch (e: ApiException) {
             return if (e.needsLogin) RunResult.DONE else missed(1.minutes, keepWaiting)
         }
+        // Titles that did not fit stay skipped while the free space has not grown (no attempt every poll); only
+        // jobs still waiting for their transfer (not cancelled or gone meanwhile) keep the stick "full".
+        tooBig.keys.retainAll(jobs.filter { it.state == "ready" && it.id !in cancelled }.map { it.id }.toSet())
+        val free = stick.freeBytes()
+        val stillFull = tooBig.filter { (_, freeThen) -> free != null && free <= freeThen }.keys
+        tooBig.keys.retainAll(stillFull)
         // Reading the whole stick takes a while (every json over USB): only with something to transfer, without a
         // known stick, or every few minutes for the report and the leftovers, not on every poll while files are made.
-        val transferable = jobs.any { it.state == "ready" && it.id !in cancelled && it.id !in _status.value.failed }
+        val transferable = jobs.any {
+            it.state == "ready" && it.id !in cancelled && it.id !in _status.value.failed && it.id !in stillFull
+        }
         val needScan = transferable || stick.state.value !is StickState.Ready || clock() - stick.lastRead >= SCAN_INTERVAL
-        if (needScan) stick.scan()
-        // Content read recently (by this run or the app, e.g. a new stick): good for the report and the leftovers.
-        val fresh = stick.lastRead > 0 && clock() - stick.lastRead < SCAN_INTERVAL
+        // Content read recently (by this run, or by the app, e.g. a new stick) and not since failed: good for the
+        // report and the leftovers. A failed read shows the last known content.
+        val fresh = if (needScan) stick.scan() else stick.lastRead > 0 && clock() - stick.lastRead < SCAN_INTERVAL
         val ready = when (val state = stick.state.value) {
             is StickState.Ready -> state
             StickState.NotWritable -> return done(NOT_WRITABLE)
@@ -169,11 +177,6 @@ class DownloadRunner(
         val skip = mutableSetOf<String>()
         val corrupt = mutableSetOf<String>()
         // Titles that did not fit stay skipped while the free space has not grown (no attempt every poll).
-        val free = stick.freeBytes()
-        // Only jobs still waiting for their transfer (not cancelled or gone meanwhile) keep the stick "full".
-        tooBig.keys.retainAll(jobs.filter { it.state == "ready" && it.id !in cancelled }.map { it.id }.toSet())
-        val stillFull = tooBig.filter { (_, freeThen) -> free != null && free <= freeThen }.keys
-        tooBig.keys.retainAll(stillFull)
         skip += stillFull
         var full = stillFull.isNotEmpty()
         while (true) {
