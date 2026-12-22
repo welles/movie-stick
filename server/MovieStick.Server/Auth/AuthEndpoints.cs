@@ -66,13 +66,24 @@ internal static class AuthEndpoints
             {
                 result = await jellyfin.AuthenticateWithQuickConnectAsync(request.Device, request.Secret, ct);
             }
-            catch (JellyfinUnavailableException)
+            catch
             {
+                // Aborted poll, Jellyfin unreachable, …: the confirmed request stays for the next poll.
                 requests.Restore(id, request);
                 throw;
             }
             if (result is null) return Results.Ok(new QuickConnectStateResponse("expired"));
-            var login = await RegisterAsync(db, time, jellyfin, request.Device, result, ct);
+            LoginResponse login;
+            try
+            {
+                login = await RegisterAsync(db, time, jellyfin, request.Device, result, ct);
+            }
+            catch
+            {
+                // Jellyfin's session exists already; end it, the next poll answers "expired" and the app starts over.
+                await jellyfin.LogoutAsync(request.Device with { Token = result.AccessToken }, CancellationToken.None);
+                throw;
+            }
             return Results.Ok(new QuickConnectStateResponse("authenticated", login.Token, login.User));
         });
 
@@ -135,7 +146,7 @@ internal static class AuthEndpoints
     {
         if (string.IsNullOrWhiteSpace(deviceId) || deviceId.Length > 64 || !deviceId.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
             return Results.BadRequest(new ApiError("invalid_request", "Geräte-ID fehlt oder ist ungültig."));
-        if (string.IsNullOrWhiteSpace(deviceName))
+        if (string.IsNullOrWhiteSpace(deviceName) || CleanName(deviceName).Length == 0)
             return Results.BadRequest(new ApiError("invalid_request", "Gerätename fehlt."));
         return null;
     }

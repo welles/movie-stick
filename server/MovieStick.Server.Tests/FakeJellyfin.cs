@@ -29,6 +29,7 @@ public sealed class FakeJellyfin : HttpMessageHandler
     public bool Down { get; set; }
     /// <summary>Library calls answer 200 with an HTML page (a proxy in front of Jellyfin).</summary>
     public bool HtmlInsteadOfJson { get; set; }
+    public bool HtmlOnlyForImages { get; set; }
     /// <summary>Tokens Jellyfin answers with 403 (account disabled).</summary>
     public HashSet<string> ForbiddenTokens { get; } = [];
     /// <summary>Items the account no longer sees.</summary>
@@ -74,7 +75,7 @@ public sealed class FakeJellyfin : HttpMessageHandler
             return new HttpResponseMessage(HttpStatusCode.Unauthorized);
         if (ForbiddenTokens.Contains(token)) return new HttpResponseMessage(HttpStatusCode.Forbidden);
         if (Down) throw new HttpRequestException("Connection refused");
-        if (HtmlInsteadOfJson)
+        if (HtmlInsteadOfJson && (path.Contains("/Images/") || !HtmlOnlyForImages))
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>Bad Gateway</html>", Encoding.UTF8, "text/html") };
 
         if (path == "Items")
@@ -101,7 +102,9 @@ public sealed class FakeJellyfin : HttpMessageHandler
         {
             ImageRequests++;
             if (!path.StartsWith($"Items/{MovieId}/")) return new HttpResponseMessage(HttpStatusCode.NotFound);
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xD9]) };
+            var content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xD9]);
+            content.Headers.ContentType = new("image/jpeg");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }
         return new HttpResponseMessage(HttpStatusCode.NotFound);
     }
