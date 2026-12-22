@@ -35,7 +35,7 @@ class AppContainer(context: Context) {
     val stick = StickRepository(context, database.stickIndex(), scope)
     val settings = SettingsStore(context)
     val scheduler = DownloadScheduler(context)
-    val downloads = DownloadRunner(api, session, stick, scheduler, dev.welles.moviestick.data.download.StickPlacements(context))
+    val downloads = DownloadRunner(api, session, stick, scheduler)
 
     init {
         // At home, logged in and with a stick: fetch the settings' choices and start the downloads (again). Keyed

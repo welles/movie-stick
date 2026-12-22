@@ -134,18 +134,11 @@ class DownloadRunnerTest {
         override fun load() = Unit
     }
 
-    private val placements = object : dev.welles.moviestick.data.download.Placements {
-        val map = mutableMapOf<String, String>()
-        override fun stickOf(jobId: String) = map[jobId]
-        override fun put(jobId: String, stickId: String) { map[jobId] = stickId }
-        override fun retain(jobIds: Set<String>) { map.keys.retainAll(jobIds) }
-    }
-
     private var now = 1_000_000_000L
     private val api = FakeApi()
     private val stick = FakeStick()
     private val trigger = FakeTrigger()
-    private val runner = DownloadRunner(api, session, stick, trigger, placements, clock = { now })
+    private val runner = DownloadRunner(api, session, stick, trigger, clock = { now })
 
     @Test
     fun readyFilesGoOnTheStickAndALaterRunWaitsForTheRest() = runTest {
@@ -277,18 +270,12 @@ class DownloadRunnerTest {
     }
 
     @Test
-    fun onlyTitlesMissingFromTheirOwnStickAreReported() = runTest {
+    fun titlesMissingFromTheStickInUseAreReported() = runTest {
         api.add("a", "Alpha")
         runner.run()
-        assertEquals("stick", placements.map["ja"])
-        // Another, empty stick: Alpha is still on the first one.
-        val first = stick.root.children().toList()
-        first.forEach { stick.root.remove(it as MemoryNode) }
+        // Another, empty stick (or the folder deleted): Alpha can be chosen again.
+        stick.root.children().toList().forEach { stick.root.remove(it as MemoryNode) }
         stick.stickId = "other"
-        runner.run()
-        assertTrue(api.removed.isEmpty())
-        // The first stick again, without Alpha (deleted by another device): reported.
-        stick.stickId = "stick"
         runner.run()
         assertEquals(listOf("a"), api.removed)
     }
@@ -304,10 +291,14 @@ class DownloadRunnerTest {
     }
 
     @Test
-    fun thePlacementIsKeptAlsoWhenTheConfirmationIsLost() = runTest {
-        api.add("a", "Alpha")
-        api.confirmFails = true
-        runner.run()
-        assertEquals("stick", placements.map["ja"])
+    fun aShortServerGapKeepsAForegroundWaitGoing() = runTest {
+        api.add("b", "Beta", state = "transcoding")
+        assertEquals(RunResult.WAITING, runner.run(keepWaiting = { true }))
+        api.reachable = false
+        repeat(DownloadRunner.MAX_MISSES - 1) { assertEquals(RunResult.WAITING, runner.run(keepWaiting = { true })) }
+        assertTrue(trigger.laters.isEmpty())
+        // Gone for longer (left home): a later run takes over.
+        assertEquals(RunResult.DONE, runner.run(keepWaiting = { true }))
+        assertEquals(listOf(15.minutes), trigger.laters)
     }
 }

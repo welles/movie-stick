@@ -36,7 +36,6 @@ class DownloadRunner(
     private val session: DownloadSession,
     private val stick: DownloadStick,
     private val scheduler: DownloadTrigger,
-    private val placements: Placements,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
@@ -53,6 +52,9 @@ class DownloadRunner(
     /** Whether the last job list had open jobs: only then is it worth looking for the server while away. */
     @Volatile
     private var openJobs = false
+
+    /** Server misses in a row. */
+    private var misses = 0
 
     /** Cancels a job: [cancelAtServer] tells the server; a transfer of it stops, and its part file goes, also when
      *  it is not being transferred now (interrupted earlier). If [cancelAtServer] fails, nothing changes. */
@@ -117,8 +119,7 @@ class DownloadRunner(
         if (!api.isReachable()) {
             pause(AWAY)
             // Coming home starts a run (home check); this only covers a missed one, and only with something to do.
-            if (openJobs) scheduler.later(15.minutes)
-            return RunResult.DONE
+            return missed(15.minutes, keepWaiting, onlyWithOpenJobs = true)
         }
         val fresh = stick.scan()
         val ready = when (val state = stick.state.value) {
@@ -128,7 +129,11 @@ class DownloadRunner(
             // Plugging the stick in starts the next run.
             else -> return done(INSERT)
         }
-        var jobs = jobsOrLater() ?: return RunResult.DONE
+        var jobs = try {
+            fetchJobs()
+        } catch (e: ApiException) {
+            return if (e.needsLogin) RunResult.DONE else missed(1.minutes, keepWaiting)
+        }
         // Only fresh content tells what is missing; the last known one may lack newer titles.
         if (fresh) report(jobs, ready)
         clean(jobs, ready)
@@ -155,8 +160,6 @@ class DownloadRunner(
                     onProgress = { done, total -> _status.update { it.copy(transfer = transfer.copy(done = done, total = total)) } },
                     freeBytes = { stick.freeBytes() },
                     isCancelled = { next.id in cancelled },
-                    // Before the server is told: once it counts as downloaded, the run would not come back to it.
-                    onStored = { placements.put(next.id, ready.content.stickId) },
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -165,8 +168,7 @@ class DownloadRunner(
                     e.needsLogin -> return RunResult.DONE
                     e.code == "unreachable" -> {
                         pause(AWAY)
-                        scheduler.later(1.minutes)
-                        return RunResult.DONE
+                        return missed(1.minutes, keepWaiting)
                     }
                     // Gone from the cache meanwhile: the server makes it again.
                     e.status == 404 || e.status == 409 -> skip += next.id
@@ -198,7 +200,11 @@ class DownloadRunner(
                 skip += next.id
             }
             stick.scan()
-            jobs = jobsOrLater() ?: return RunResult.DONE
+            jobs = try {
+                fetchJobs()
+            } catch (e: ApiException) {
+                return if (e.needsLogin) RunResult.DONE else missed(1.minutes, keepWaiting)
+            }
         }
         pause(if (full) FULL else null)
         if (jobs.none { it.state == "queued" || it.state == "transcoding" }) return RunResult.DONE
@@ -217,18 +223,26 @@ class DownloadRunner(
         return RunResult.DONE
     }
 
-    private suspend fun jobsOrLater(): List<JobInfo>? = try {
-        api.jobs().also { jobs -> openJobs = jobs.any { it.isOpen } }
-    } catch (e: ApiException) {
-        if (!e.needsLogin) scheduler.later(1.minutes)
-        null
+    private suspend fun fetchJobs(): List<JobInfo> = api.jobs().also { jobs ->
+        openJobs = jobs.any { it.isOpen }
+        misses = 0
+    }
+
+    /** The server did not answer. A caller waiting in the foreground keeps waiting through a short gap (Wi-Fi
+     *  drop, server restart): a later run would start in the background, without the service. After
+     *  [MAX_MISSES] in a row (left home) it gives up and a later run takes over. */
+    private suspend fun missed(later: kotlin.time.Duration, keepWaiting: suspend () -> Boolean, onlyWithOpenJobs: Boolean = false): RunResult {
+        misses++
+        if (misses < MAX_MISSES && openJobs && keepWaiting()) return RunResult.WAITING
+        if (!onlyWithOpenJobs || openJobs) scheduler.later(later)
+        return RunResult.DONE
     }
 
     private suspend fun report(jobs: List<JobInfo>, ready: StickState.Ready) {
-        placements.retain(jobs.map { it.id }.toSet())
-        // Only what this device put onto this stick: another stick's titles are not missing.
-        val here = jobs.filter { placements.stickOf(it.id) == ready.content.stickId }
-        val removed = DownloadPlan.removedItems(here, ready.content).takeIf { it.isNotEmpty() } ?: return
+        // Against the stick in use (spec 6.2): after "Stick wechseln" the titles of the old one count as removed, so
+        // they can be chosen again; still on the old stick, they show from there, and choosing one again only
+        // confirms it if that stick is back.
+        val removed = DownloadPlan.removedItems(jobs, ready.content).takeIf { it.isNotEmpty() } ?: return
         try {
             api.stickRemoved(removed)
         } catch (e: ApiException) {
@@ -263,5 +277,6 @@ class DownloadRunner(
         const val FULL = "Auf dem Stick ist nicht genug Platz"
         /** How long a pause that only an event ends keeps the job list from starting runs. */
         const val BLOCKING_PAUSE = 5 * 60 * 1000L
+        const val MAX_MISSES = 10
     }
 }

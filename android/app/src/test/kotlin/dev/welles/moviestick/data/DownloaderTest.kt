@@ -303,4 +303,14 @@ class DownloaderTest {
         assertEquals("fremd", folder.at("Das Boot (1981).mkv")!!.readText())
         assertNotNull(root.at("Filme/Das Boot (1981) [m1]/Das Boot (1981) [m1].mkv"))
     }
+
+    @Test
+    fun aForeignVideoWithoutJsonIsNeverReplaced() = runTest {
+        val root = stick()
+        val folder = root.dir("Filme").dir("Das Boot (1981)")
+        folder.file("Das Boot (1981).mkv", "anderes Gerät, noch ohne json")
+        Downloader(FakeApi(movie()), device).download(job(), root, MemoryWriter(root = root))
+        assertEquals("anderes Gerät, noch ohne json", folder.at("Das Boot (1981).mkv")!!.readText())
+        assertNotNull(root.at("Filme/Das Boot (1981) [m1]/item.json"))
+    }
 }

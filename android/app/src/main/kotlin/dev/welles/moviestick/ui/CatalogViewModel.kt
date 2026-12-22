@@ -124,7 +124,12 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun reload() {
-        if (!online) return
+        // Loaded once the check answered (an empty list loads then): not the old section's or sort's items meanwhile.
+        if (!online) {
+            loading?.cancel()
+            _list.value = ListState()
+            return
+        }
         loading?.cancel()
         if (section == Section.Jobs) return refreshJobs()
         searched = search.trim()

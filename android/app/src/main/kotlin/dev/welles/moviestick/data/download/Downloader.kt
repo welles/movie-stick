@@ -32,7 +32,14 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
 
     /** Where a title goes: its folder, the video's name, the json's name and, for an episode, its series' folder. */
-    private class Place(val folder: StickNode, val videoName: String, val metadataName: String, val series: StickNode? = null)
+    private class Place(
+        val folder: StickNode,
+        val videoName: String,
+        val metadataName: String,
+        val series: StickNode? = null,
+        /** The name with the id, as the plain one is taken. */
+        val withId: Boolean = false,
+    )
 
     /** [onProgress] gets the bytes on the stick and the file's size. Returns once the title is on the stick and the
      *  server knows it. */
@@ -51,26 +58,35 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             val variantId = job.variantId ?: throw ApiException("not_ready", "Die Datei ist noch nicht fertig.")
             val item = api.variantItem(variantId)
             if (item.sizeBytes <= 0 || item.sha256.isBlank()) throw ApiException("not_ready", "Die Datei ist noch nicht fertig.")
-            val place = placeFor(item, root, writer)
-
-            val metadata = place.folder.child(place.metadataName)
-            val existing = metadata?.let { readItem(it) }
-            val video = place.folder.child(place.videoName)
-            val same = existing?.item?.jellyfinId == item.item.jellyfinId
-            if (same && existing.sha256.equals(item.sha256, ignoreCase = true) && video != null && video.length == item.sizeBytes) {
-                // Already there (loaded by another device, or the confirmation got lost); posters missed by an
-                // interruption come now.
-                decorate(item, place, root, writer)
-                onStored()
-                api.downloaded(job.id)
-                return@withContext
-            }
-            if ((metadata == null || same) && video != null && video.length == item.sizeBytes &&
-                sha256(writer, video).equals(item.sha256, ignoreCase = true)
-            ) {
-                // Checked and renamed, but stopped before its (new) json: taken as it is instead of loaded again.
-                finish(job, item, place, root, writer, onStored)
-                return@withContext
+            var place = placeFor(item, root, writer, withId = false)
+            var video: StickNode?
+            while (true) {
+                val metadata = place.folder.child(place.metadataName)
+                val existing = metadata?.let { readItem(it) }
+                video = place.folder.child(place.videoName)
+                val same = existing?.item?.jellyfinId == item.item.jellyfinId
+                if (same && existing.sha256.equals(item.sha256, ignoreCase = true) && video != null && video.length == item.sizeBytes) {
+                    // Already there (loaded by another device, or the confirmation got lost); posters missed by an
+                    // interruption come now.
+                    decorate(item, place, root, writer)
+                    onStored()
+                    api.downloaded(job.id)
+                    return@withContext
+                }
+                if ((metadata == null || same) && video != null && video.length == item.sizeBytes &&
+                    sha256(writer, video).equals(item.sha256, ignoreCase = true)
+                ) {
+                    // Checked and renamed, but stopped before its (new) json: taken as it is instead of loaded again.
+                    finish(job, item, place, root, writer, onStored)
+                    return@withContext
+                }
+                // A video without json that is not this file: maybe another device's, just before its json. Never
+                // deleted: this title goes under the name with its id.
+                if (metadata == null && video != null && !place.withId) {
+                    place = placeFor(item, root, writer, withId = true)
+                    continue
+                }
+                break
             }
 
             val part = transfer(variantId, item, place, writer, onProgress, freeBytes, isCancelled)
@@ -91,20 +107,22 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         api.downloaded(job.id)
     }
 
-    /** Deletes this device's part file of [item], if there is one (its job was cancelled). Creates no folders. */
+    /** Deletes this device's part file of [item], if there is one (its job was cancelled), under the plain name
+     *  and the one with the id. Creates no folders. */
     fun discard(item: StickItem, root: StickNode, writer: StickWriter) {
         val meta = item.item
-        val (folder, videoName) = if (meta.type == "episode" && meta.seriesId != null) {
+        val places: List<Pair<StickNode, String>> = if (meta.type == "episode" && meta.seriesId != null) {
             val parent = root.child(StickIndexer.SERIES) ?: return
             val series = parent.child(folderName(parent, StickNames.seriesFolder(meta), meta.seriesId, ::seriesIdOf)) ?: return
             val season = series.child(StickNames.seasonFolder(meta)) ?: return
-            season to "${episodeBase(season, meta)}.mkv"
+            listOf(episodeBase(season, meta), StickNames.withId(StickNames.episodeBase(meta), meta.jellyfinId)).map { season to "$it.mkv" }
         } else {
             val parent = root.child(StickIndexer.MOVIES) ?: return
-            val folder = parent.child(folderName(parent, StickNames.movieFolder(meta), meta.jellyfinId, ::movieIdOf)) ?: return
-            folder to "${folder.name}.mkv"
+            val name = StickNames.movieFolder(meta)
+            listOf(folderName(parent, name, meta.jellyfinId, ::movieIdOf), StickNames.withId(name, meta.jellyfinId))
+                .mapNotNull { parent.child(it) }.map { it to "${it.name}.mkv" }
         }
-        folder.child(StickIndexer.partName(videoName, deviceId))?.let { writer.delete(it) }
+        for ((folder, videoName) in places.distinct()) folder.child(StickIndexer.partName(videoName, deviceId))?.let { writer.delete(it) }
     }
 
     private fun sha256(writer: StickWriter, node: StickNode): String {
@@ -211,19 +229,21 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         return part!!
     }
 
-    private fun placeFor(item: StickItem, root: StickNode, writer: StickWriter): Place {
+    /** Where [item] goes; [withId]: under the name with its id in any case. */
+    private fun placeFor(item: StickItem, root: StickNode, writer: StickWriter, withId: Boolean): Place {
         val meta = item.item
         if (meta.type == "episode" && meta.seriesId != null) {
             val seriesParent = writer.createDirectory(root, StickIndexer.SERIES)
             val series = ownFolder(seriesParent, StickNames.seriesFolder(meta), meta.seriesId, writer, ::seriesIdOf)
             val season = writer.createDirectory(series, StickNames.seasonFolder(meta))
-            val base = episodeBase(season, meta)
-            return Place(season, "$base.mkv", "$base.json", series)
+            val base = if (withId) StickNames.withId(StickNames.episodeBase(meta), meta.jellyfinId) else episodeBase(season, meta)
+            return Place(season, "$base.mkv", "$base.json", series, withId)
         }
         val moviesParent = writer.createDirectory(root, StickIndexer.MOVIES)
         val name = StickNames.movieFolder(meta)
-        val folder = ownFolder(moviesParent, name, meta.jellyfinId, writer, ::movieIdOf)
-        return Place(folder, "${folder.name}.mkv", "item.json")
+        val folder = if (withId) writer.createDirectory(moviesParent, StickNames.withId(name, meta.jellyfinId))
+        else ownFolder(moviesParent, name, meta.jellyfinId, writer, ::movieIdOf)
+        return Place(folder, "${folder.name}.mkv", "item.json", withId = withId)
     }
 
     private fun ownFolder(parent: StickNode, name: String, id: String, writer: StickWriter, idOf: (StickNode) -> String?): StickNode =
