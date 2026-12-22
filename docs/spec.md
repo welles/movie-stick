@@ -126,18 +126,18 @@ Wie notes-app (`docs/decisions.md`, „Update aus der App“), vereinfacht auf e
 - ffmpeg aus `jellyfin-ffmpeg` (bringt Intel-Media-Treiber und QSV mit), Decodieren und Skalieren ebenfalls auf der GPU (H.264, HEVC, AV1). Die iGPU teilt sich der Dienst mit Jellyfin und der Devbox-VM; daher **ein Auftrag gleichzeitig**, Prozess mit niedriger Priorität (`nice`).
 - Fallback ohne GPU (Entwicklung, CI): `libx265` (langsam, nur zum Testen).
 - Ausgabe: **MKV** mit
-  - Video **HEVC** (Main, 8 Bit; 10-Bit-HDR-Quellen werden nach SDR tonemapped, in der Stichprobe gab es keine), Auflösung nach Qualitätsstufe, nie hochskaliert, Seitenverhältnis bleibt. Qualitätsbasierte Rate (QSV ICQ / `global_quality`) mit Obergrenze (`maxrate`), damit Größen planbar bleiben. Unverändert kopiert wird das Video nur, wenn **alles** zutrifft: Quelle ist HEVC 8 Bit, nicht größer als die Auflösung der Stufe, und ihre mittlere Videobitrate (aus Dateigröße und Laufzeit, nicht aus den Metadaten) liegt höchstens bei der Obergrenze der Stufe. Ein 1080p-Film mit 30 GB (≈ 33 Mbit/s bei 2 h) wird also immer neu encodiert. Damit bleibt jede Datei unter „Obergrenze × Laufzeit“ plus Ton; der Server prüft das nach dem Transcodieren und encodiert sonst neu.
+  - Video **HEVC** (Main, 8 Bit; 10-Bit-HDR-Quellen werden nach SDR tonemapped, in der Stichprobe gab es keine). **Auflösung immer die der Quelle, höchstens 1080p** (größere werden in 1920×1080 eingepasst, nie hochskaliert, Seitenverhältnis bleibt): Im Test mit Quick Sync war 1080p bei gleicher Dateigröße in jeder Stufe besser als 720p oder 576p (VMAF, siehe `docs/decisions.md`). Die Stufen unterscheiden sich nur in der Qualitätsvorgabe (QSV ICQ, `global_quality`). Liegt die mittlere Videobitrate des Ergebnisses über der Obergrenze der Stufe (sehr körnige Filme), encodiert der Server einmal neu mit fester Bitrate knapp unter der Obergrenze; so bleibt jede Datei unter „Obergrenze × Laufzeit“ plus Ton. Unverändert kopiert wird das Video nur, wenn **alles** zutrifft: Quelle ist HEVC 8 Bit, höchstens 1080p, und ihre mittlere Bitrate (aus Dateigröße und Laufzeit, nicht aus den Metadaten) liegt höchstens beim Erwartungswert der Stufe. Ein 1080p-Film mit 30 GB (≈ 33 Mbit/s bei 2 h) wird also immer neu encodiert.
   - Nur die Hauptvideospur; eingebettete Cover (`attached_pic`, in fast allen Dateien) entfallen.
   - Audio **AAC-LC Stereo** (Tablet-Lautsprecher/Kopfhörer; Downmix von 5.1/7.1 mit Dialoganhebung).
   - Untertitel: Text-Untertitel (SRT/ASS/WebVTT) werden als SRT eingebettet, Bild-Untertitel (PGS/VobSub) unverändert übernommen (ExoPlayer zeigt PGS und VobSub aus MKV an). In der Stichprobe hatten die meisten Filme PGS, Serien SRT.
   - Kapitel und Titel-Metadaten übernommen.
 - Qualitätsstufen (in den App-Einstellungen wählbar; Zahlen sind Startwerte und werden mit echten Filmen auf dem Tablet getestet und angepasst):
 
-  | Stufe | Max. Auflösung | Ziel-Video | Obergrenze | Audio | ≈ Größe 2 h |
+  | Stufe | Qualität (ICQ) | erwartet Video | Obergrenze Video | Audio je Spur | ≈ Größe 2 h (eine Tonspur) |
   |---|---|---|---|---|---|
-  | Klein | 576p (1024×576) | ICQ 28 | 900 kbit/s | 96 kbit/s | 0,7 GB |
-  | Mittel (Standard) | 720p (1280×720) | ICQ 26 | 1,6 Mbit/s | 128 kbit/s | 1,2 GB |
-  | Hoch | 1080p (1920×1080) | ICQ 25 | 3 Mbit/s | 160 kbit/s | 2,3 GB |
+  | Klein | 32 | 0,7 Mbit/s | 1,2 Mbit/s | 96 kbit/s | 0,7 GB |
+  | Mittel (Standard) | 29 | 1,0 Mbit/s | 2 Mbit/s | 128 kbit/s | 1,0 GB |
+  | Hoch | 26 | 1,4 Mbit/s | 3 Mbit/s | 160 kbit/s | 1,4 GB |
 
   Die Größen gelten für eine Tonspur; jede weitere kostet die Audiobitrate × Laufzeit. Die Schätzung in der App rechnet mit den tatsächlich mitgenommenen Spuren.
   Die Stufen sind im Server definiert (`/api/meta` liefert sie der App), damit sie sich ohne App-Update anpassen lassen.
