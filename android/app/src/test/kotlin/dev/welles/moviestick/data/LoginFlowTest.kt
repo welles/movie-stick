@@ -39,8 +39,6 @@ class LoginFlowTest {
         /** One answer per poll; the last one repeats. */
         val polls = ArrayDeque<() -> QuickConnectState>()
         var pollCount = 0
-        val logouts = mutableListOf<Pair<String, String>>()
-        override suspend fun logoutAt(baseUrl: String, token: String) { logouts += baseUrl to token }
         override suspend fun login(request: LoginRequest) = loginAnswer()
         override suspend fun startQuickConnect(request: QuickConnectStartRequest) = QuickConnectStartResponse("qc-1", "123456")
         override suspend fun quickConnectState(id: String): QuickConnectState {
@@ -53,12 +51,14 @@ class LoginFlowTest {
     private val store = FakeStore()
     private val backend = FakeBackend()
     private var loggedIn = 0
+    private val logouts = mutableListOf<Pair<String, String>>()
 
     private fun TestScope.flow() = LoginFlow(
         scope = this,
         backend = backend,
         store = store,
         awaitPendingLogout = {},
+        logoutInBackground = { server, token -> logouts += server to token },
         onLoggedIn = { loggedIn++ },
         now = { testScheduler.currentTime },
         storeContext = kotlin.coroutines.EmptyCoroutineContext,
@@ -90,7 +90,7 @@ class LoginFlowTest {
         assertEquals(LoginFlow.State.Failed("Die Server-Adresse wurde geändert. Bitte erneut anmelden."), flow.state.value)
         assertNull(store.saved)
         assertEquals(0, loggedIn)
-        assertEquals(listOf("http://server.test" to "t1"), backend.logouts)
+        assertEquals(listOf("http://server.test" to "t1"), logouts)
     }
 
     @Test
@@ -101,7 +101,7 @@ class LoginFlowTest {
         runCurrent()
         assertEquals(LoginFlow.State.Failed("Die Anmeldung lässt sich auf diesem Gerät nicht sicher speichern."), flow.state.value)
         assertEquals(0, loggedIn)
-        assertEquals(listOf("http://server.test" to "t1"), backend.logouts)
+        assertEquals(listOf("http://server.test" to "t1"), logouts)
     }
 
     @Test

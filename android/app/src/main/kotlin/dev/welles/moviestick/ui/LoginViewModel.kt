@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.welles.moviestick.AppContainer
 import dev.welles.moviestick.data.login.LoginFlow
+import kotlinx.coroutines.launch
 
 /** The login screen's state; the logic is in [LoginFlow]. */
 class LoginViewModel(container: AppContainer) : ViewModel() {
@@ -19,6 +20,9 @@ class LoginViewModel(container: AppContainer) : ViewModel() {
         backend = container.api,
         store = container.session,
         awaitPendingLogout = { container.pendingLogout?.join() },
+        logoutInBackground = { server, token ->
+            container.pendingLogout = container.scope.launch { container.api.logoutAt(server, token) }
+        },
         onLoggedIn = { container.home.check() },
     )
     val state = flow.state

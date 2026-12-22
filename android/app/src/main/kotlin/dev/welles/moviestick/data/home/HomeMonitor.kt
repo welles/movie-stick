@@ -37,6 +37,8 @@ class HomeMonitor(
         scope.launch {
             if (!checking.tryLock()) {
                 again.set(true)
+                // The running check may have read "again" and unlocked just before: then nobody would run it.
+                if (!checking.isLocked) check()
                 return@launch
             }
             try {

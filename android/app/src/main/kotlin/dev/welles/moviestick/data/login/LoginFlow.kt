@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,8 +25,6 @@ interface LoginBackend {
     suspend fun login(request: LoginRequest): LoginResponse
     suspend fun startQuickConnect(request: QuickConnectStartRequest): QuickConnectStartResponse
     suspend fun quickConnectState(id: String): QuickConnectState
-    /** Ends a login at [baseUrl] with its token, best effort. */
-    suspend fun logoutAt(baseUrl: String, token: String)
 }
 
 /** Where a login is made and kept (implemented by the session store). */
@@ -44,6 +43,8 @@ class LoginFlow(
     private val store: LoginStore,
     /** Waits for a logout still running in the background, so it cannot end the new login. */
     private val awaitPendingLogout: suspend () -> Unit,
+    /** Ends a login at a server with its token in the background, as the logout [awaitPendingLogout] waits for. */
+    private val logoutInBackground: (server: String, token: String) -> Unit,
     private val onLoggedIn: () -> Unit,
     /** Monotonic milliseconds: a changed wall clock does not shorten or stretch the wait. */
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -120,7 +121,7 @@ class LoginFlow(
     }
 
     /** Leaving the login on purpose: a running login ends without logging in, also one whose answer is still on
-     *  its way. If the server completed it meanwhile, its registration stays there until the next login of this
+     *  its way. Once the token has arrived the login is stored and completes. If the server completed it meanwhile, its registration stays there until the next login of this
      *  installation replaces it (same device id); the token never reached the app, so it cannot log out. */
     fun cancel() {
         val wasRunning = running?.isActive == true
@@ -143,7 +144,8 @@ class LoginFlow(
             return
         }
         try {
-            withContext(storeContext) { store.saveLogin(token, Account(user.id, user.name)) }
+            // Not cancellable once started (a blocking Keystore write): it ends logged in or not, never in between.
+            withContext(NonCancellable + storeContext) { store.saveLogin(token, Account(user.id, user.name)) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -157,9 +159,7 @@ class LoginFlow(
     }
 
     /** A login the app does not keep is ended at its server too, so no device stays registered there for nothing. */
-    private fun dropLogin(server: String, token: String) {
-        scope.launch { backend.logoutAt(server, token) }
-    }
+    private fun dropLogin(server: String, token: String) = logoutInBackground(server, token)
 
     private fun addressChanged() {
         _state.value = State.Failed("Die Server-Adresse wurde geändert. Bitte erneut anmelden.")
