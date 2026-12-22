@@ -18,7 +18,10 @@ object StickSetup {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun prepare(top: StickNode, writer: StickWriter): Prepared {
-        val root = top.child(StickIndexer.ROOT) ?: create { writer.createDirectory(top, StickIndexer.ROOT) }
+        // FAT and exFAT ignore case: "moviestick" is the same folder there, and a new one would get another name.
+        val existing = top.children().firstOrNull { it.name.equals(StickIndexer.ROOT, ignoreCase = true) }
+        if (existing != null && !existing.isDirectory) throw StickNotWritableException(IllegalStateException("${existing.name} is a file"))
+        val root = existing ?: create { writer.createDirectory(top, StickIndexer.ROOT) }
         // An empty file (a first write that failed) holds no id anybody knows: it counts as missing.
         val file = root.child(StickIndexer.STICK_FILE)?.takeIf { it.length > 0 || it.readText().isNotBlank() }
         if (file != null) {

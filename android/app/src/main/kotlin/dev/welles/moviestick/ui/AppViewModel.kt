@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
 /** What the whole app shows: login, at home or away, the stick. */
 class AppViewModel(private val container: AppContainer) : ViewModel() {
     val account: StateFlow<Account?> = container.session.account
+    /** False while the stored login is still being read at start. */
+    val accountLoaded: StateFlow<Boolean> = container.session.loaded
     val place: StateFlow<Place> = container.home.place
     val stick: StateFlow<StickState> = container.stick.state
     val serverUrl: StateFlow<String> = container.session.serverUrlFlow
@@ -50,8 +52,9 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         container.pendingLogout = container.scope.launch { container.api.logoutAt(server, token) }
     }
 
-    /** The server no longer knows the device (removed in Jellyfin): log in again. Only the login that was checked is
-     *  cleared, not one made meanwhile. */
+    /** The server no longer knows the device (it dropped the login, e.g. after Jellyfin ended the session on a
+     *  later call): log in again. /api/auth/me does not ask Jellyfin itself, so a device removed there shows up with
+     *  the next call that does. Only the login that was checked is cleared, not one made meanwhile. */
     fun checkSession() {
         val token = container.session.token ?: return
         viewModelScope.launch {

@@ -57,13 +57,14 @@ class LoginFlow(
 
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
-    private var polling: Job? = null
+    /** The running login (password or Quick Connect). */
+    private var running: Job? = null
 
     fun loginWithPassword(username: String, password: String) {
         if (username.isBlank() || _state.value == State.Busy) return
-        cancelQuickConnect()
+        cancel()
         _state.value = State.Busy
-        scope.launch {
+        running = scope.launch {
             try {
                 awaitPendingLogout()
                 val server = store.baseUrl
@@ -76,9 +77,9 @@ class LoginFlow(
     }
 
     fun startQuickConnect() {
-        cancelQuickConnect()
+        cancel()
         _state.value = State.Busy
-        polling = scope.launch {
+        running = scope.launch {
             try {
                 awaitPendingLogout()
                 val server = store.baseUrl
@@ -111,12 +112,14 @@ class LoginFlow(
         }
     }
 
-    fun cancelQuickConnect() {
-        val wasPolling = polling?.isActive == true
-        polling?.cancel()
-        polling = null
+    /** Leaving the login on purpose: a running login ends without logging in, also one whose answer is still on
+     *  its way. */
+    fun cancel() {
+        val wasRunning = running?.isActive == true
+        running?.cancel()
+        running = null
         val state = _state.value
-        if (state is State.QuickConnect || state == State.QuickConnectExpired || (wasPolling && state == State.Busy)) _state.value = State.Idle
+        if (state is State.QuickConnect || state == State.QuickConnectExpired || (wasRunning && state == State.Busy)) _state.value = State.Idle
     }
 
     /** A fresh start when the login is opened again: no old error. */

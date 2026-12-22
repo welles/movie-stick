@@ -164,10 +164,26 @@ class LoginFlowTest {
         val flow = flow()
         flow.startQuickConnect()
         advanceTimeBy(4_500)
-        flow.cancelQuickConnect()
+        flow.cancel()
         advanceUntilIdle()
         assertEquals(LoginFlow.State.Idle, flow.state.value)
         assertEquals(2, backend.pollCount)
         assertNull(store.saved)
+    }
+
+    @Test
+    fun cancelledPasswordLoginDoesNotLogIn() = runTest {
+        val answer = CompletableDeferred<LoginResponse>()
+        backend.loginAnswer = { answer.await() }
+        val flow = flow()
+        flow.loginWithPassword("mama", "geheim")
+        runCurrent()
+        assertEquals(LoginFlow.State.Busy, flow.state.value)
+        flow.cancel()
+        answer.complete(LoginResponse("t1", UserInfo("u1", "mama")))
+        advanceUntilIdle()
+        assertEquals(LoginFlow.State.Idle, flow.state.value)
+        assertNull(store.saved)
+        assertEquals(0, loggedIn)
     }
 }

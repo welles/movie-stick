@@ -44,4 +44,19 @@ class StickSetupTest {
         }
         assertEquals("abc", StickSetup.prepare(top, MemoryWriter(failing = true)).stickId)
     }
+
+    @Test
+    fun folderInOtherCaseIsTheSameFolder() {
+        val top = MemoryNode("USB").apply {
+            dir("moviestick") { file("stick.json", """{"formatVersion":1,"stickId":"abc","createdAt":"x"}""") }
+        }
+        val prepared = StickSetup.prepare(top, MemoryWriter(failing = true))
+        assertEquals("abc", prepared.stickId)
+        assertEquals(1, top.children().size)
+    }
+
+    @Test(expected = StickNotWritableException::class)
+    fun fileInTheFoldersPlaceIsNotWritable() {
+        StickSetup.prepare(MemoryNode("USB").apply { file("MovieStick", "x") }, MemoryWriter())
+    }
 }

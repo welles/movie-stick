@@ -43,9 +43,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
     val login = containerViewModel { LoginViewModel(it) }
     LaunchedEffect(Unit) { login.reset() }
-    // Leaving on purpose (back, Abbrechen, another tab) ends a Quick Connect wait, so a code confirmed later does
-    // not log in; rotating the device or a short "away" does not (the ViewModel keeps waiting).
-    val cancel = onCancel?.let { { login.cancelQuickConnect(); it() } }
+    // Leaving on purpose (back, Abbrechen, another tab) ends a running login, so a code confirmed or an answer
+    // arriving later does not log in; rotating the device or a short "away" does not (the ViewModel keeps waiting).
+    val cancel = onCancel?.let { { login.cancel(); it() } }
     if (cancel != null) BackHandler(onBack = cancel)
     val state by login.state.collectAsStateWithLifecycle()
     // Not saveable: the saved state lives outside the app; losing the password on rotation is fine.
@@ -68,7 +68,7 @@ fun LoginScreen(modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null) {
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     )
                     CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-                    TextButton(onClick = login::cancelQuickConnect, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Abbrechen") }
+                    TextButton(onClick = login::cancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Abbrechen") }
                 }
                 else -> {
                     OutlinedTextField(

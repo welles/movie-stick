@@ -38,6 +38,7 @@ fun AppShell() {
     val app = containerViewModel { AppViewModel(it) }
     val place by app.place.collectAsStateWithLifecycle()
     val account by app.account.collectAsStateWithLifecycle()
+    val accountLoaded by app.accountLoaded.collectAsStateWithLifecycle()
     val login = containerViewModel { LoginViewModel(it) }
     var tab by rememberSaveable { mutableStateOf(Tab.Stick) }
 
@@ -50,8 +51,8 @@ fun AppShell() {
                 item(
                     selected = tab == entry,
                     onClick = {
-                        // Another tab leaves a Quick Connect wait on purpose.
-                        if (entry != tab) login.cancelQuickConnect()
+                        // Another tab leaves a running login on purpose.
+                        if (entry != tab) login.cancel()
                         tab = entry
                     },
                     icon = {
@@ -80,7 +81,7 @@ fun AppShell() {
             val modifier = Modifier.padding(padding)
             when (tab) {
                 Tab.Stick -> StickScreen(app, modifier)
-                Tab.Add -> AddScreen(app, place, account != null, modifier)
+                Tab.Add -> AddScreen(app, place, if (accountLoaded) account != null else null, modifier)
                 Tab.Settings -> SettingsScreen(app, modifier)
             }
         }

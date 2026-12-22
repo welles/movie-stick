@@ -73,6 +73,7 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
         parent.child(name)?.let { if (it.isDirectory) return it }
         val created = DocumentsContract.createDocument(resolver, (parent as SafStickNode).documentUri, Document.MIME_TYPE_DIR, name)
             ?: error("Cannot create $name")
+        requireName(created, name)
         return node(created, name, Document.MIME_TYPE_DIR)
     }
 
@@ -81,6 +82,7 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
         val uri = existing?.documentUri
             ?: DocumentsContract.createDocument(resolver, (parent as SafStickNode).documentUri, "application/json", name)
             ?: error("Cannot create $name")
+        if (existing == null) requireName(uri, name)
         try {
             resolver.openOutputStream(uri, "wt")?.use { it.write(text.encodeToByteArray()) } ?: error("Cannot write $name")
         } catch (e: Exception) {
@@ -93,6 +95,17 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
 
     override fun delete(node: StickNode): Boolean =
         runCatching { DocumentsContract.deleteDocument(resolver, (node as SafStickNode).documentUri) }.getOrDefault(false)
+
+    /** The provider may pick another name if [name] is taken in some way ("MovieStick (1)"): such a document would
+     *  never be found again, so it is removed and the write fails. */
+    private fun requireName(uri: Uri, name: String) {
+        val actual = resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        if (actual != name) {
+            runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            error("$name was created as $actual")
+        }
+    }
 
     private fun node(uri: Uri, name: String, mime: String) =
         SafStickNode(resolver, treeUri, DocumentsContract.getDocumentId(uri), name, mime, 0, System.currentTimeMillis())

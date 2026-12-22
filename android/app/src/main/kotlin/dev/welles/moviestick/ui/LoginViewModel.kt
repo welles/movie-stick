@@ -25,6 +25,6 @@ class LoginViewModel(container: AppContainer) : ViewModel() {
 
     fun loginWithPassword(username: String, password: String) = flow.loginWithPassword(username, password)
     fun startQuickConnect() = flow.startQuickConnect()
-    fun cancelQuickConnect() = flow.cancelQuickConnect()
+    fun cancel() = flow.cancel()
     fun reset() = flow.reset()
 }

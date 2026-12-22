@@ -37,9 +37,12 @@ interface ServerConnection {
 /** The server's HTTP API (spec 4.4). Every call throws [ApiException] on failure. */
 class ServerApi(private val http: HttpClient, private val connection: ServerConnection) : LoginBackend {
 
-    /** True if the server answers within [timeoutMillis]: the device is at home (spec 6.1). */
+    /** True if this server answers within [timeoutMillis]: the device is at home (spec 6.1). Any answer is not
+     *  enough: a captive portal or another device at the address must not count as home, as the token and the
+     *  password go out to it next. Redirects are not followed (see [httpClient]). */
     suspend fun isReachable(timeoutMillis: Long = 3_000): Boolean = try {
-        http.get(url("/healthz")) { timeout { requestTimeoutMillis = timeoutMillis; connectTimeoutMillis = timeoutMillis } }.status.isSuccess()
+        val response = http.get(url("/healthz")) { timeout { requestTimeoutMillis = timeoutMillis; connectTimeoutMillis = timeoutMillis } }
+        response.status.value == 200 && JsonFormat.decodeFromString<Health>(response.bodyAsText()).status == "ok"
     } catch (e: Exception) {
         if (e is kotlinx.coroutines.CancellationException) throw e
         false
@@ -123,6 +126,7 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
         fun httpClient(engine: io.ktor.client.engine.HttpClientEngine? = null): HttpClient {
             val configure: io.ktor.client.HttpClientConfig<*>.() -> Unit = {
                 expectSuccess = false
+                followRedirects = false
                 install(ContentNegotiation) { json(JsonFormat) }
                 install(HttpTimeout) { requestTimeoutMillis = 30_000; connectTimeoutMillis = 5_000 }
             }
