@@ -132,17 +132,24 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # A run of an older commit (a re-run, or a manual run) pushes its sha tag again, but does not move main and
+      # latest back; a re-run of the newest commit does move them.
+      - name: Is this the branch tip
+        id: tip
+        run: |
+          tip=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          if [ "$tip" = "$GITHUB_SHA" ]; then echo "tip=true" >> "$GITHUB_OUTPUT"; else echo "tip=false" >> "$GITHUB_OUTPUT"; fi
+          echo "branch tip: $tip, this run: $GITHUB_SHA"
       - name: Image metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE }}
-          # A re-run of an older commit pushes its sha tag again, but does not move main and latest back.
           tags: |
-            type=ref,event=branch,enable=${{ github.run_attempt == 1 }}
+            type=ref,event=branch,enable=${{ steps.tip.outputs.tip == 'true' }}
             type=ref,event=pr
             type=sha
-            type=raw,value=latest,enable=${{ github.run_attempt == 1 && github.ref == 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ steps.tip.outputs.tip == 'true' && github.ref == 'refs/heads/main' }}
       - uses: docker/build-push-action@v6
         with:
           context: .
