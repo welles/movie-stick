@@ -78,9 +78,9 @@ public class TrackSelectionTests
     }
 
     [Fact]
-    public void UntitledGermanTracksKeepTheDefaultOneFirstAndAreNumbered()
+    public void SeveralGermanTracksWithEqualChannelsKeepTheDefaultOne()
     {
-        // Fluch der Karibik 5: two German "Stereo" tracks, the first is default.
+        // Like Fluch der Karibik 5: two German "Stereo" tracks; here the second carries the default flag.
         var potc = Media(Video(), Audio(1, "ger", "Stereo"), Audio(2, "ger", "Stereo", isDefault: true), Audio(3, "eng", "Stereo"));
         var selection = TrackSelection.Select(potc, LanguageMode.GermanElseOriginal, "en");
         Assert.Equal([2], selection.Audio.Select(a => a.SourceIndex));

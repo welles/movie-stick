@@ -130,6 +130,20 @@ public class ProgressTests
     }
 
     [Fact]
+    public async Task CorrectedClockDoesNotLoseLaterProgress()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        // Twenty hours ahead first, then the clock is corrected and the film watched on.
+        await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 600, played = false, updatedAt = DateTimeOffset.UtcNow.AddHours(20) });
+        await Task.Delay(50);
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 2400, played = false, updatedAt = DateTimeOffset.UtcNow });
+
+        Assert.Equal("app", result.Single()!["source"]!.GetValue<string>());
+        Assert.Equal(2400, app.Jellyfin.UserData[FakeJellyfin.MovieId]["PlaybackPositionTicks"]!.GetValue<long>() / TimeSpan.TicksPerSecond);
+    }
+
+    [Fact]
     public async Task WatchedWithItsLastPositionIsTheSameAsWatchedInJellyfin()
     {
         using var app = new TestApp();

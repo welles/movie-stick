@@ -9,5 +9,10 @@ public sealed class SyncedProgress
     public required string JellyfinUserId { get; set; }
     public required string DeviceId { get; set; }
     public required string ItemId { get; set; }
+    /// <summary>The mark: the newest time sent, but at most the time it arrived (a clock that ran ahead and was
+    /// corrected since must not shadow real progress after it).</summary>
     public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>That time exactly as the device sent it, to recognise the same state sent again.</summary>
+    public DateTimeOffset SentAt { get; set; }
 }
