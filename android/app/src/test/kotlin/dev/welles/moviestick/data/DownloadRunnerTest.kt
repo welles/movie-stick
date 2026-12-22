@@ -298,7 +298,10 @@ class DownloadRunnerTest {
         api.add("b", "Beta", state = "transcoding")
         assertEquals(RunResult.WAITING, runner.run(keepWaiting = { true }))
         api.reachable = false
-        repeat(DownloadRunner.MAX_MISSES - 1) { assertEquals(RunResult.WAITING, runner.run(keepWaiting = { true })) }
+        repeat(DownloadRunner.MAX_MISSES - 1) {
+            now += 30_000
+            assertEquals(RunResult.WAITING, runner.run(keepWaiting = { true }))
+        }
         assertTrue(trigger.laters.isEmpty())
         // Gone for longer (left home): a later run takes over.
         assertEquals(RunResult.DONE, runner.run(keepWaiting = { true }))
@@ -326,6 +329,18 @@ class DownloadRunnerTest {
         // The process died; the next one misses the server once.
         api.reachable = false
         DownloadRunner(api, session, stick, trigger, clock = { now }).run()
+        assertEquals(listOf(15.minutes), trigger.laters)
+    }
+
+    @Test
+    fun aRunOnTheRoadDoesNotWaitInTheForeground() = runTest {
+        api.add("b", "Beta", state = "transcoding")
+        runner.run()
+        trigger.laters.clear()
+        // Hours later, away from home, with the app open.
+        now += 3 * 60 * 60 * 1000L
+        api.reachable = false
+        assertEquals(RunResult.DONE, runner.run(keepWaiting = { true }))
         assertEquals(listOf(15.minutes), trigger.laters)
     }
 }

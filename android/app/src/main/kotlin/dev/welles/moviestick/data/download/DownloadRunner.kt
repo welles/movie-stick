@@ -60,6 +60,9 @@ class DownloadRunner(
     /** Server misses in a row. */
     private var misses = 0
 
+    /** When the server last answered in this process (0: not yet). */
+    private var lastSeen = 0L
+
     /** Cancels a job: [cancelAtServer] tells the server; a transfer of it stops, and its part file goes, also when
      *  it is not being transferred now (interrupted earlier). If [cancelAtServer] fails, nothing changes. */
     suspend fun cancel(job: JobInfo, cancelAtServer: suspend () -> Unit) {
@@ -139,8 +142,11 @@ class DownloadRunner(
             return if (e.needsLogin) RunResult.DONE else missed(1.minutes, keepWaiting)
         }
         // Only fresh content tells what is missing; the last known one may lack newer titles.
-        if (fresh) report(jobs, ready)
-        clean(jobs, ready)
+        if (fresh) {
+            report(jobs, ready)
+            // Leftovers too: their age in a stale index may be days old.
+            clean(jobs, ready)
+        }
 
         val (root, writer) = try {
             stick.openForWriting()
@@ -241,14 +247,17 @@ class DownloadRunner(
     private suspend fun fetchJobs(): List<JobInfo> = api.jobs().also { jobs ->
         openJobs = jobs.any { it.isOpen }
         misses = 0
+        lastSeen = clock()
     }
 
     /** The server did not answer. A caller waiting in the foreground keeps waiting through a short gap (Wi-Fi
      *  drop, server restart): a later run would start in the background, without the service. After
-     *  [MAX_MISSES] in a row (left home) it gives up and a later run takes over. */
+     *  [MAX_MISSES] in a row (left home) it gives up and a later run takes over. Only a gap: the server must have
+     *  answered shortly before, else (a run on the road) the later run is scheduled right away. */
     private suspend fun missed(later: kotlin.time.Duration, keepWaiting: suspend () -> Boolean, onlyWithOpenJobs: Boolean = false): RunResult {
         misses++
-        if (misses < MAX_MISSES && openJobs && keepWaiting()) return RunResult.WAITING
+        val gap = lastSeen > 0 && clock() - lastSeen < GAP_WINDOW
+        if (gap && misses < MAX_MISSES && openJobs && keepWaiting()) return RunResult.WAITING
         if (!onlyWithOpenJobs || openJobs) scheduler.later(later)
         return RunResult.DONE
     }
@@ -293,6 +302,8 @@ class DownloadRunner(
         /** How long a pause that only an event ends keeps the job list from starting runs. */
         const val BLOCKING_PAUSE = 5 * 60 * 1000L
         const val MAX_MISSES = 10
+        /** How long after the server last answered a miss counts as a gap. */
+        const val GAP_WINDOW = 10 * 60 * 1000L
         /** A write failing with less free than this counts as a full stick. */
         const val NO_SPACE_BELOW = 64L * 1024 * 1024
     }
