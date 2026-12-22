@@ -221,6 +221,21 @@ public class ProgressTests
     }
 
     [Fact]
+    public async Task CappedTimeHandedBackIsKnown()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = true, updatedAt = DateTimeOffset.UtcNow.AddHours(12) });
+        var handedBack = result.Single()!["updatedAt"]!.GetValue<DateTimeOffset>();
+        Assert.Equal(0, handedBack.UtcTicks % TimeSpan.TicksPerMillisecond);
+
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = new JsonObject { ["Played"] = false, ["PlaybackPositionTicks"] = 0L };
+        var again = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 0, played = true, updatedAt = handedBack });
+        Assert.Equal("jellyfin", again.Single()!["source"]!.GetValue<string>());
+        Assert.False(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task AbsurdPositionsAreRejected()
     {
         using var app = new TestApp();

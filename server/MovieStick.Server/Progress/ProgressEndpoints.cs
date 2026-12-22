@@ -46,7 +46,7 @@ internal static class ProgressEndpoints
             var device = context.Device();
             var items = await jellyfin.GetUserDataAsync(device.Jellyfin, device.UserId, list, ct);
             // The app takes these states: their times are known from now on (see POST).
-            var now = time.GetUtcNow();
+            var now = Milliseconds(time.GetUtcNow());
             var syncLock = SyncLocks.GetOrAdd(device.Device.Id, _ => new SemaphoreSlim(1, 1));
             await syncLock.WaitAsync(ct);
             try
@@ -73,7 +73,7 @@ internal static class ProgressEndpoints
                 || !body.Items.All(i => i is not null && JellyfinIds.IsValid(i.ItemId) && i.PositionSeconds is >= 0 and <= MaxPositionSeconds && i.UpdatedAt != default))
                 return Results.BadRequest(new ApiError("invalid_request", "Ungültige Titel."));
             var device = context.Device();
-            var now = time.GetUtcNow();
+            var now = Milliseconds(time.GetUtcNow());
             var syncLock = SyncLocks.GetOrAdd(device.Device.Id, _ => new SemaphoreSlim(1, 1));
             await syncLock.WaitAsync(ct);
             try
@@ -132,6 +132,8 @@ internal static class ProgressEndpoints
                         position * TimeSpan.TicksPerSecond, played, effective, ct);
                     // Saved per title right after Jellyfin took it: a later failure does not lose the marks of the earlier ones.
                     Mark(db, synced, device.UserId, device.Device.Id, entry.ItemId, entry.UpdatedAt, adopted: false, effective);
+                    // The time handed back is Jellyfin's time for the title now (the capped one if the clock ran ahead).
+                    Mark(db, synced, device.UserId, device.Device.Id, entry.ItemId, effective, adopted: true, effective);
                     await db.SaveChangesAsync(CancellationToken.None);
                     result.Add(new ProgressState(entry.ItemId, position, played, effective, "app"));
                 }
