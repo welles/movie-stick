@@ -19,7 +19,8 @@ namespace MovieStick.Server.Data.Migrations
                     DeviceId = table.Column<string>(type: "TEXT", nullable: false),
                     ItemId = table.Column<string>(type: "TEXT", nullable: false),
                     UpdatedAt = table.Column<DateTimeOffset>(type: "TEXT", nullable: false),
-                    SentAt = table.Column<DateTimeOffset>(type: "TEXT", nullable: false)
+                    SentAt = table.Column<DateTimeOffset>(type: "TEXT", nullable: false),
+                    AdoptedAt = table.Column<DateTimeOffset>(type: "TEXT", nullable: true)
                 },
                 constraints: table =>
                 {

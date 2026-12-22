@@ -123,6 +123,9 @@ namespace MovieStick.Server.Data.Migrations
                     b.Property<string>("ItemId")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset?>("AdoptedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("SentAt")
                         .HasColumnType("TEXT");
 

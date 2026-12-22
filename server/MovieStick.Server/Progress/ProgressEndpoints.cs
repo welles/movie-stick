@@ -55,7 +55,7 @@ internal static class ProgressEndpoints
                     .ToDictionaryAsync(s => s.ItemId, ct);
                 foreach (var item in items)
                     if (item.UserData?.LastPlayedDate is { } played)
-                        Mark(db, synced, device.UserId, device.Device.Id, item.Id, played, played > now ? now : played);
+                        Mark(db, synced, device.UserId, device.Device.Id, item.Id, played, adopted: true, played > now ? now : played);
                 await db.SaveChangesAsync(ct);
             }
             finally
@@ -100,31 +100,34 @@ internal static class ProgressEndpoints
                     var known = synced.GetValueOrDefault(entry.ItemId);
                     // A little tolerance: after a sync with a clock that ran ahead the mark is the server's time, and a
                     // corrected device clock may be slightly behind it.
-                    var appHasNews = known is null || (entry.UpdatedAt != known.SentAt && effective > known.UpdatedAt - ClockTolerance);
-                    // The app's state as it is (spec 3.5): it sets "watched" and position 0 at the end of a title, keeps
-                    // "watched" with a position while watching it again (as Jellyfin does), and clears "watched" only
-                    // when someone marks the title as unwatched.
+                    var appHasNews = known is null
+                        || (entry.UpdatedAt != known.SentAt && entry.UpdatedAt != known.AdoptedAt && effective > known.UpdatedAt - ClockTolerance);
+                    // The app's state (spec 3.5): it sets "watched" and position 0 at the end of a title, keeps "watched"
+                    // with a position while watching it again, and clears "watched" only when someone marks the title as
+                    // unwatched (position 0). A position without "watched" keeps Jellyfin's "watched": the app may not have
+                    // known it (rewatch started offline), and Jellyfin itself keeps it on a new resume position.
                     var position = entry.PositionSeconds;
+                    var played = entry.Played || (position > 0 && data?.Played == true);
 
                     if (!appHasNews || (jellyfinTime is not null && jellyfinTime >= effective))
                     {
                         // Remembered as known: the time the app gets back with Jellyfin's state (it takes that state and
                         // may send it again), or else its own time. Sent back later, it is no news, so it cannot undo
                         // "mark as unwatched" in between.
-                        if (jellyfinTime is { } adopted) Mark(db, synced, device.UserId, device.Device.Id, entry.ItemId, adopted, adopted > now ? now : adopted);
-                        else if (appHasNews) Mark(db, synced, device.UserId, device.Device.Id, entry.ItemId, entry.UpdatedAt, effective);
+                        if (appHasNews) Mark(db, synced, device.UserId, device.Device.Id, entry.ItemId, entry.UpdatedAt, adopted: false, effective);
+                        if (jellyfinTime is { } adoptedAt) Mark(db, synced, device.UserId, device.Device.Id, entry.ItemId, adoptedAt, adopted: true, adoptedAt > now ? now : adoptedAt);
                         await db.SaveChangesAsync(ct);
                         data ??= new UserItemData(false, 0, null);
-                        var same = data!.Played == entry.Played && TicksToSeconds(data.PlaybackPositionTicks) == position;
+                        var same = data!.Played == played && TicksToSeconds(data.PlaybackPositionTicks) == position;
                         result.Add(FromJellyfin(item, same ? "same" : "jellyfin"));
                         continue;
                     }
                     await jellyfin.UpdateUserDataAsync(device.Jellyfin, device.UserId, entry.ItemId,
-                        position * TimeSpan.TicksPerSecond, entry.Played, effective, ct);
+                        position * TimeSpan.TicksPerSecond, played, effective, ct);
                     // Saved per title right after Jellyfin took it: a later failure does not lose the marks of the earlier ones.
-                    Mark(db, synced, device.UserId, device.Device.Id, entry.ItemId, entry.UpdatedAt, effective);
+                    Mark(db, synced, device.UserId, device.Device.Id, entry.ItemId, entry.UpdatedAt, adopted: false, effective);
                     await db.SaveChangesAsync(CancellationToken.None);
-                    result.Add(new ProgressState(entry.ItemId, position, entry.Played, effective, "app"));
+                    result.Add(new ProgressState(entry.ItemId, position, played, effective, "app"));
                 }
                 return Results.Ok(result);
             }
@@ -135,20 +138,21 @@ internal static class ProgressEndpoints
         });
     }
 
-    /// <summary>Notes a time of a title as known for this installation: <paramref name="sent"/> exactly as the app
-    /// has it (to recognise it when sent again), <paramref name="at"/> capped to now (the mark news must pass).</summary>
+    /// <summary>Notes a time of a title as known for this installation: the app's own time (<paramref name="adopted"/>
+    /// false) or Jellyfin's time of a state handed to the app (true), exactly as the app will have it, to recognise
+    /// it when sent again; <paramref name="at"/> capped to now is the mark news must pass.</summary>
     private static void Mark(MovieStickDb db, Dictionary<string, SyncedProgress> synced, string userId, string deviceId, string itemId,
-        DateTimeOffset sent, DateTimeOffset at)
+        DateTimeOffset time, bool adopted, DateTimeOffset at)
     {
-        if (synced.GetValueOrDefault(itemId) is { } mark)
+        if (synced.GetValueOrDefault(itemId) is not { } mark)
         {
-            mark.SentAt = sent;
-            if (at > mark.UpdatedAt) mark.UpdatedAt = at;
-            return;
+            mark = new SyncedProgress { JellyfinUserId = userId, DeviceId = deviceId, ItemId = itemId, UpdatedAt = at, SentAt = time };
+            db.SyncedProgress.Add(mark);
+            synced[itemId] = mark;
         }
-        mark = new SyncedProgress { JellyfinUserId = userId, DeviceId = deviceId, ItemId = itemId, UpdatedAt = at, SentAt = sent };
-        db.SyncedProgress.Add(mark);
-        synced[itemId] = mark;
+        if (adopted) mark.AdoptedAt = time;
+        else mark.SentAt = time;
+        if (at > mark.UpdatedAt) mark.UpdatedAt = at;
     }
 
     private static ProgressState FromJellyfin(BaseItem item, string source) => new(

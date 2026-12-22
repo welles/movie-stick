@@ -92,7 +92,7 @@ Ohne Anmeldung kann die App nichts vom Server holen; was auf einem Stick liegt, 
 
 - Wiedergabeposition und „gesehen“ speichert die App lokal (Room), alle paar Sekunden und beim Pausieren/Beenden.
 - Zu Hause gleicht die App mit Jellyfin ab (über den Server): pro Titel gewinnt der neuere Zeitstempel. Wer zu Hause am Fernseher weiterschaut, macht auf dem Tablet an der richtigen Stelle weiter und umgekehrt.
-- Als gesehen gilt (wie in Jellyfin) ab 90 % Laufzeit: Dann setzt die App „gesehen“ und Position 0. Schaut man einen gesehenen Titel erneut, bleibt er gesehen und bekommt eine Position (wie in Jellyfin). „Nicht gesehen“ setzt die App nur, wenn jemand den Titel ausdrücklich als ungesehen markiert. Der Server übernimmt diesen Stand unverändert nach Jellyfin.
+- Als gesehen gilt (wie in Jellyfin) ab 90 % Laufzeit: Dann setzt die App „gesehen“ und Position 0. Schaut man einen gesehenen Titel erneut, bleibt er gesehen und bekommt eine Position (wie in Jellyfin). „Nicht gesehen“ setzt die App nur, wenn jemand den Titel ausdrücklich als ungesehen markiert. Der Server übernimmt diesen Stand nach Jellyfin; eine Position ohne „gesehen“ lässt ein „gesehen“ in Jellyfin stehen. Für nur geöffnete Titel ohne Fortschritt schickt die App nichts.
 
 ### 3.6 App-Update
 

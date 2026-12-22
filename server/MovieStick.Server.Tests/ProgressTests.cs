@@ -207,6 +207,20 @@ public class ProgressTests
     }
 
     [Fact]
+    public async Task RewatchStartedWithoutKnowingWatchedKeepsItWatched()
+    {
+        using var app = new TestApp();
+        var client = await app.LoggedInClientAsync();
+        // Finished on the TV last year; the tablet never took that state and starts the film offline.
+        app.Jellyfin.UserData[FakeJellyfin.MovieId] = JellyfinState(0, true, Morning.AddDays(-300));
+        var result = await SyncAsync(client, new { itemId = FakeJellyfin.MovieId, positionSeconds = 1200, played = false, updatedAt = Morning });
+
+        Assert.True(result.Single()!["played"]!.GetValue<bool>());
+        Assert.True(app.Jellyfin.UserData[FakeJellyfin.MovieId]["Played"]!.GetValue<bool>());
+        Assert.Equal(1200, app.Jellyfin.UserData[FakeJellyfin.MovieId]["PlaybackPositionTicks"]!.GetValue<long>() / TimeSpan.TicksPerSecond);
+    }
+
+    [Fact]
     public async Task AbsurdPositionsAreRejected()
     {
         using var app = new TestApp();
