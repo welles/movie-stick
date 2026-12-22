@@ -14,10 +14,6 @@ internal static class ProgressEndpoints
     /// <summary>A week: longer than any film, far below an overflow of the ticks Jellyfin stores.</summary>
     public const long MaxPositionSeconds = 7 * 24 * 3600;
 
-    /// <summary>How far a device clock may run ahead; later times are refused, so a wrong clock cannot set a mark far
-    /// in the future.</summary>
-    public static readonly TimeSpan MaxClockAhead = TimeSpan.FromDays(1);
-
     /// <summary>One sync per device at a time: two at once (a retry) would both add the same mark. Other devices are
     /// not held up.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> SyncLocks = new();
@@ -52,8 +48,6 @@ internal static class ProgressEndpoints
                 return Results.BadRequest(new ApiError("invalid_request", "Ungültige Titel."));
             var device = context.Device();
             var now = time.GetUtcNow();
-            if (body.Items.Any(i => i.UpdatedAt > now + MaxClockAhead))
-                return Results.BadRequest(new ApiError("clock_ahead", "Die Uhr des Geräts geht vor. Bitte Datum und Uhrzeit prüfen."));
             var syncLock = SyncLocks.GetOrAdd(device.Device.Id, _ => new SemaphoreSlim(1, 1));
             await syncLock.WaitAsync(ct);
             try
@@ -93,12 +87,15 @@ internal static class ProgressEndpoints
                         result.Add(FromJellyfin(item, same ? "same" : "jellyfin"));
                         continue;
                     }
+                    // Watching part of a title again that Jellyfin has as watched keeps it watched (as Jellyfin does); only
+                    // an explicit "unwatched" (not watched, position 0) clears it.
+                    var played = entry.Played || (entry.PositionSeconds > 0 && data?.Played == true);
                     await jellyfin.UpdateUserDataAsync(device.Jellyfin, device.UserId, entry.ItemId,
-                        position * TimeSpan.TicksPerSecond, entry.Played, effective, ct);
+                        position * TimeSpan.TicksPerSecond, played, effective, ct);
                     // Saved per title right after Jellyfin took it: a later failure does not lose the marks of the earlier ones.
                     Remember(entry, effective);
                     await db.SaveChangesAsync(CancellationToken.None);
-                    result.Add(new ProgressState(entry.ItemId, position, entry.Played, effective, "app"));
+                    result.Add(new ProgressState(entry.ItemId, position, played, effective, "app"));
                 }
 
                 void Remember(ProgressEntry entry, DateTimeOffset effective)
