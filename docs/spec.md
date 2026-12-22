@@ -255,7 +255,7 @@ Der Dienst ist nur im Heimnetz erreichbar und verlangt zusätzlich das Geräte-T
 
 - „Zu Hause“ heißt: `GET /healthz` an die eingestellte Server-Adresse antwortet innerhalb von 3 s.
 - Geprüft beim Start, bei Netzwechsel (`ConnectivityManager`-Callback) und, solange die App offen ist, jede Minute. Kein Schalter für die Eltern.
-- Die Server-Adresse ist `http://10.0.5.5:50230` (Server-VLAN); das Tablet hängt im Familien-VLAN, das in der Firewall des Servers als vertrautes Netz eingetragen ist. Klartext-HTTP; die Netzwerksicherheitskonfiguration erlaubt Klartext nur für private Adressbereiche.
+- Die Server-Adresse ist `http://10.0.5.5:50230` (Server-VLAN); das Tablet hängt im Familien-VLAN, das in der Firewall des Servers als vertrautes Netz eingetragen ist. Klartext-HTTP; die Netzwerksicherheitskonfiguration erlaubt Klartext allgemein (Android kann keine Adressbereiche, nur Hostnamen eintragen); die App spricht ohnehin nur mit diesem Server.
 
 ### 6.2 Bildschirme
 

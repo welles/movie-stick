@@ -1,0 +1,22 @@
+package dev.welles.moviestick.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.welles.moviestick.data.home.Place
+import dev.welles.moviestick.data.stick.StickState
+
+/** Choosing from Jellyfin (spec 3.2): only at home, logged in, with a stick. The catalog itself follows in step 6. */
+@Composable
+fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean, modifier: Modifier = Modifier) {
+    val stick by app.stick.collectAsStateWithLifecycle()
+    when {
+        place == Place.Away -> Message(modifier, "Nur zu Hause")
+        place == Place.Unknown -> Message(modifier, "")
+        !loggedIn -> LoginScreen(modifier)
+        stick == StickState.NotChosen -> ChooseStick(app, modifier)
+        stick == StickState.Missing -> Message(modifier, "Stick einstecken")
+        else -> Message(modifier, "Die Auswahl kommt mit dem nächsten Update.")
+    }
+}
