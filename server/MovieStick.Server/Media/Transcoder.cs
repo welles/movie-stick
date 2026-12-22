@@ -96,14 +96,20 @@ public sealed class Transcoder(MediaProbe probe, IOptions<MovieStickOptions> opt
         }
     }
 
-    /// <summary>Video as long as the source's (±2 s) and all chosen tracks present.</summary>
+    /// <summary>Video as long as the source's (±2 s) and all chosen tracks present. Without a length of its own,
+    /// the source's video is only known up to the longest track; then the result may be up to 5 % shorter.</summary>
     private static void Verify(MediaInfo source, MediaInfo output, TrackSelection tracks)
     {
-        if (Math.Abs(output.VideoDurationSeconds - source.VideoDurationSeconds) > 2)
-            throw new MediaException($"Result is {output.VideoDurationSeconds:0.0} s long, the source video {source.VideoDurationSeconds:0.0} s.");
-        var expected = 1 + tracks.Audio.Count + tracks.Subtitles.Count;
-        if (output.Streams.Count != expected)
-            throw new MediaException($"Result has {output.Streams.Count} tracks instead of {expected}.");
+        var expected = source.VideoDurationSeconds;
+        var actual = output.VideoDurationSeconds;
+        var fits = source.MainVideo?.DurationSeconds is not null
+            ? Math.Abs(actual - expected) <= 2
+            : actual <= expected + 2 && actual >= expected - Math.Max(2, expected * 0.05);
+        if (!fits)
+            throw new MediaException($"Result is {actual:0.0} s long, the source video {expected:0.0} s.");
+        var trackCount = 1 + tracks.Audio.Count + tracks.Subtitles.Count;
+        if (output.Streams.Count != trackCount)
+            throw new MediaException($"Result has {output.Streams.Count} tracks instead of {trackCount}.");
         if (output.MainVideo?.Codec != "hevc")
             throw new MediaException("Result has no HEVC video.");
     }

@@ -10,7 +10,7 @@ public sealed class Job
     public Device? Device { get; set; }
     public required string ItemId { get; set; }
 
-    /// <summary>The file; null once a downloaded file was evicted from the cache.</summary>
+    /// <summary>The variant; it stays, without file, when its file is evicted from the cache.</summary>
     public string? VariantId { get; set; }
     public Variant? Variant { get; set; }
 

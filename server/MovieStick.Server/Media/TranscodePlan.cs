@@ -56,7 +56,7 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
         else
         {
             // Software (development, CI): libx265, CRF like the quality target.
-            args.AddRange(["-vf", $"{(video.IsInterlaced ? "bwdif," : "")}scale={width}:{height},format=yuv420p", "-c:v", "libx265", "-preset", "fast", "-x265-params", "log-level=error"]);
+            args.AddRange(["-vf", $"{(video.IsInterlaced ? "bwdif=mode=send_frame," : "")}scale={width}:{height},format=yuv420p", "-c:v", "libx265", "-preset", "fast", "-x265-params", "log-level=error"]);
             args.AddRange(capKbps is { } cap
                 ? ["-b:v", $"{cap * 9 / 10}k", "-maxrate", $"{cap}k", "-bufsize", $"{cap * 2}k"]
                 : ["-crf", profile.GlobalQuality.ToString(CultureInfo.InvariantCulture)]);

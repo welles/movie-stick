@@ -163,7 +163,7 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
             var languages = LanguageModes.Parse(variant.Languages) ?? throw new MediaException($"Unknown languages {variant.Languages}.");
             var result = await transcoder.TranscodeAsync(
                 new TranscodeRequest(variant.SourcePath, output, profile, languages, variant.OriginalLanguage, variant.Title),
-                new Progress<double>(value => progress[variantId] = value), cancel.Token);
+                new SynchronousProgress(value => progress[variantId] = value), cancel.Token);
 
             variant.State = VariantState.Ready;
             variant.FilePath = output;
@@ -224,6 +224,13 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
         {
             logger.LogWarning(e, "Cleaning up the cache failed");
         }
+    }
+
+    /// <summary>Reports at once, on the transcoder's thread: <see cref="Progress{T}"/> would post to the thread pool, out
+    /// of order and possibly after the entry was removed.</summary>
+    private sealed class SynchronousProgress(Action<double> report) : IProgress<double>
+    {
+        public void Report(double value) => report(value);
     }
 
     internal static readonly System.Text.Json.JsonSerializerOptions Json = new(System.Text.Json.JsonSerializerDefaults.Web);
