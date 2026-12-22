@@ -25,23 +25,26 @@ data class Account(val userId: String, val userName: String)
 class SessionStore(context: Context) : ServerConnection {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
     private val appContext = context.applicationContext
+    private var keysetFailureCounted = false
     private val aead: Aead by lazy {
         AeadConfig.register()
         try {
-            buildAead()
+            buildAead().also { prefs.edit().remove(KEY_KEYSET_FAILURES).apply() }
         } catch (e: Exception) {
-            // Only a key that is gone for good (lost or invalidated master key, e.g. after an OS update or Keystore
-            // reset: the keyset no longer decrypts) wipes it; the login it protected is gone anyway, and a new keyset
-            // lets logging in work again. A passing Keystore failure (busy after boot) erases nothing.
-            if (!isPermanentKeyFailure(e)) throw e
+            // A key that is gone for good (lost or invalidated master key, e.g. after an OS update or Keystore reset)
+            // fails on every start; a passing Keystore failure (busy after boot) does not. Only after three starts in
+            // a row is the keyset wiped: the login it protected is gone anyway, and a new keyset lets logging in work
+            // again. Counted per start, not per attempt; no guessing from exception types (also renamed by R8).
+            if (!keysetFailureCounted) {
+                keysetFailureCounted = true
+                prefs.edit().putInt(KEY_KEYSET_FAILURES, prefs.getInt(KEY_KEYSET_FAILURES, 0) + 1).commit()
+            }
+            if (prefs.getInt(KEY_KEYSET_FAILURES, 0) < KEYSET_FAILURES_BEFORE_RESET) throw e
+            prefs.edit().remove(KEY_KEYSET_FAILURES).commit()
             appContext.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
             prefs.edit().remove(KEY_TOKEN).remove(KEY_USER_ID).remove(KEY_USER_NAME).commit()
             buildAead()
         }
-    }
-
-    private fun isPermanentKeyFailure(e: Throwable): Boolean = generateSequence(e) { it.cause }.any {
-        it is java.security.GeneralSecurityException || it.javaClass.simpleName == "InvalidProtocolBufferException"
     }
 
     private fun buildAead(): Aead = AndroidKeysetManager.Builder()
@@ -146,6 +149,8 @@ class SessionStore(context: Context) : ServerConnection {
 
     private companion object {
         const val KEYSET_PREFS = "session_keys"
+        const val KEY_KEYSET_FAILURES = "keyset_failures"
+        const val KEYSET_FAILURES_BEFORE_RESET = 3
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_SERVER = "server_url"
         const val KEY_TOKEN = "token"
