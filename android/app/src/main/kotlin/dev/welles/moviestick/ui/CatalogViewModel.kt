@@ -107,8 +107,8 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
 
     fun loadMore() {
         val state = _list.value
-        if (state.loading || !state.hasMore || state.error != null || loading?.isActive == true) return
-        _list.update { it.copy(loading = true) }
+        if (state.loading || !state.hasMore || loading?.isActive == true) return
+        _list.update { it.copy(loading = true, error = null) }
         loading = viewModelScope.launch { load(start = state.items.size) }
     }
 
@@ -216,7 +216,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
                 // Files got ready while no run waits for them (the next "later" run may be minutes away): start one,
                 // at most once a minute.
                 val now = System.currentTimeMillis()
-                if (jobs.any { it.state == "ready" } && downloads.value.transfer == null && now - lastKick > 60_000) {
+                if (downloads.value.transfer == null && container.downloads.wouldTransfer(jobs) && now - lastKick > 60_000) {
                     lastKick = now
                     container.scheduler.now()
                 }
@@ -233,6 +233,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
                 container.api.cancelJob(job.id)
                 refreshJobs()
             } catch (e: ApiException) {
+                container.downloads.cancelFailed(job.id)
                 _message.value = e.message
             }
         }

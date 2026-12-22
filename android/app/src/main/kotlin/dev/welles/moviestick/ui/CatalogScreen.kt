@@ -209,6 +209,13 @@ private fun CatalogGrid(vm: CatalogViewModel, jobs: List<JobInfo>) {
                 }
                 CatalogTile(vm, item, badge) { vm.open(item) }
             }
+            // A later page failed: say so, with a way to try again.
+            if (list.error != null && !list.loading) item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(list.error!!, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = vm::loadMore) { Text("Erneut versuchen") }
+                }
+            }
             if (list.loading) item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
