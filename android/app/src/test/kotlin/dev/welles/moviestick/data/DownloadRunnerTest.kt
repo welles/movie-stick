@@ -116,7 +116,10 @@ class DownloadRunnerTest {
         override var lastRead = 0L
         override suspend fun scan(): Boolean {
             scans++
-            if (!scanWorks) return false
+            if (!scanWorks) {
+                lastRead = 0
+                return false
+            }
             state.value = if (present) StickState.Ready(StickIndexer.index(root, stickId), free, null, false) else StickState.Missing
             if (present) lastRead = now
             return true
@@ -300,7 +303,8 @@ class DownloadRunnerTest {
         runner.run()
         stick.root.remove(stick.root.at("Filme")!!)
         stick.scanWorks = false
-        now += DownloadRunner.SCAN_INTERVAL
+        // Something to transfer, so the run reads the stick, which fails: the old content is not fresh.
+        api.add("c", "Gamma")
         runner.run()
         assertTrue(api.removed.isEmpty())
     }
@@ -431,5 +435,17 @@ class DownloadRunnerTest {
         runner.cancel(api.jobList.first { it.id == "ja" }) { api.jobList.removeAll { it.id == "ja" } }
         runner.run()
         assertNull(runner.status.value.paused)
+    }
+
+    @Test
+    fun aTitleThatDoesNotFitDoesNotMakeEveryPollReadTheStick() = runTest {
+        api.add("a", "Alpha")
+        api.add("b", "Beta", state = "transcoding")
+        stick.free = 1_000
+        runner.run(keepWaiting = { true })
+        val first = stick.scans
+        now += 30_000
+        runner.run(keepWaiting = { true })
+        assertEquals(first, stick.scans)
     }
 }

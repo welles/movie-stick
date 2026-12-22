@@ -89,6 +89,7 @@ class StickRepository(
         resolver.takePersistableUriPermission(uri, flags)
         treeUri?.takeIf { it != uri }?.let { old -> runCatching { resolver.releasePersistableUriPermission(old, flags) } }
         prefs.edit().putString(KEY_TREE, uri.toString()).apply()
+        lastRead = 0
         refresh()
     }
 
@@ -98,6 +99,7 @@ class StickRepository(
             scanning.withLock {
                 treeUri?.let { runCatching { resolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
                 prefs.edit().remove(KEY_TREE).apply()
+                lastRead = 0
                 _state.value = StickState.NotChosen
             }
         }
@@ -134,6 +136,8 @@ class StickRepository(
             throw e
         } catch (e: Exception) {
             android.util.Log.w("StickRepository", "Reading the stick failed", e)
+            // What is shown now is not freshly read.
+            lastRead = 0
             // The last content only if it is of this stick (not of the one before "Stick wechseln").
             val ready = (_state.value as? StickState.Ready)?.takeIf { readyTree != null && readyTree == treeUri && shownIsReal }
             val present = SafStickNode.root(resolver, treeUri ?: Uri.EMPTY) != null
