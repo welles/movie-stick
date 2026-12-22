@@ -54,6 +54,7 @@ import dev.welles.moviestick.data.stick.StickTitle
 import java.util.Locale
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -298,8 +299,13 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
         AlertDialog(
             onDismissRequest = { seasonChoice = null },
             title = { Text("Was soll vom Stick?") },
-            confirmButton = {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // In the scrolling text slot: a series may have many seasons.
+            text = {
+                Column(
+                    Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (seasons.size > 1) seasons.forEach { number ->
                         OutlinedButton(
                             onClick = {
@@ -318,6 +324,7 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                     ) { Text("Ganze Serie", fontSize = 18.sp) }
                 }
             },
+            confirmButton = {},
             dismissButton = { TextButton(onClick = { seasonChoice = null }) { Text("Abbrechen", fontSize = 18.sp) } },
         )
     }

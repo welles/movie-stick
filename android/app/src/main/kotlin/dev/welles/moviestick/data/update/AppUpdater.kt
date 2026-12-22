@@ -124,12 +124,15 @@ class AppUpdater(
     }
 
     /** "Nach Updates suchen" in the settings. */
+    @Synchronized
     fun check() {
         if (enabled) launch(check = true) { checkNow(manual = true) }
     }
 
     /** Back in the foreground at home: checks at most every few minutes, goes on after the permission screen, shows
      *  a confirmation that could not be shown in the background. */
+    // Synchronized, like the other entry points: called from the main thread and from the container's collector.
+    @Synchronized
     fun checkIfDue() {
         if (!enabled) return
         val s = _state.value
@@ -157,6 +160,7 @@ class AppUpdater(
     }
 
     /** "Aktualisieren": loads (if not yet), then installs. Not while a transfer to the stick runs. */
+    @Synchronized
     fun install() {
         if (!enabled) return
         if (_state.value is UpdateState.Installing) return resumeInstallation()
@@ -216,6 +220,7 @@ class AppUpdater(
         }
     }
 
+    @Synchronized
     private fun installDownloaded(release: AppRelease, file: File) {
         if (job?.isActive == true && jobIsCheck) job?.cancel()
         _state.value = UpdateState.Installing(release)
@@ -244,6 +249,7 @@ class AppUpdater(
     }
 
     /** A second tap while installing: shows the confirmation again, or gives up a session that never asked for one. */
+    @Synchronized
     private fun resumeInstallation() {
         val release = (_state.value as? UpdateState.Installing)?.release ?: return
         confirmation?.let { showConfirmation(it); return }
@@ -286,6 +292,7 @@ class AppUpdater(
         }
     }
 
+    @Synchronized
     private fun launch(check: Boolean = false, block: suspend () -> Unit) {
         if (job?.isActive == true) return
         jobIsCheck = check
@@ -315,6 +322,8 @@ class AppUpdater(
             throw e
         } catch (e: Exception) {
             Log.i(TAG, "Update check failed", e)
+            // An install waiting for this check (after the permission) is not done hours later by surprise.
+            resumeVersion = null
             when {
                 previous.release != null -> previous
                 manual -> UpdateState.Failed("Der Server ist nicht erreichbar.")

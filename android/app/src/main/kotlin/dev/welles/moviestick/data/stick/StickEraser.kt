@@ -69,9 +69,17 @@ object StickEraser {
     /** Deletes [folder] if it holds nothing but files named in [disposable] (those go first). */
     private fun removeIfOnly(folder: StickNode, writer: StickWriter, disposable: Set<String>) {
         val left = folder.children()
-        if (left.any { it.isDirectory || it.name !in disposable }) return
+        if (left.any { it.isDirectory || !(it.name in disposable || orphan(it, left)) }) return
         left.forEach { writer.delete(it) }
         if (folder.children().isEmpty()) writer.delete(folder)
+    }
+
+    /** A title's json without its video (the stick went away between the two deletes): the index ignores it. */
+    private fun orphan(node: StickNode, folder: List<StickNode>): Boolean {
+        if (!node.name.endsWith(".json")) return false
+        val videos = folder.filter { (it.name.endsWith(".mkv") || it.name.endsWith(".mp4")) && !it.name.startsWith(".") }
+        return if (node.name == "item.json") videos.isEmpty()
+        else videos.none { it.name.substringBeforeLast('.') == node.name.substringBeforeLast('.') }
     }
 
     private const val POSTER = "poster.jpg"

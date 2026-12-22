@@ -159,4 +159,16 @@ class StickEraserTest {
         assertEquals(emptyList<String>(), content.series.map { it.info.jellyfinId })
         assertEquals(listOf("c2"), content.collections.map { it.info.jellyfinId })
     }
+
+    @Test
+    fun `a json left without its video goes with its folder`() {
+        val root = stick()
+        // Video gone, json still there (stick pulled out between the two deletes).
+        root.at("Serien/Babylon Berlin/Staffel 02")!!.let { it.remove(it.at("S02E01 - Folge 1.mkv")!!) }
+        root.at("Filme/Das Boot (1981)")!!.let { it.remove(it.at("Das Boot (1981).mkv")!!) }
+        assertEquals(setOf("m2"), erase(root, "m2"))
+        assertNull(root.at("Serien/Babylon Berlin/Staffel 02"))
+        assertNull(root.at("Filme/Das Boot (1981)"))
+        assertNotNull(root.at("Serien/Babylon Berlin/Staffel 01/S01E01 - Folge 1.json"))
+    }
 }
