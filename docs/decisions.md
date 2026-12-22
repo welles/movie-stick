@@ -54,6 +54,8 @@ Getestet auf dem Server (i7-14700, UHD 770) mit dem `jellyfin-ffmpeg` des Jellyf
 - **Interlaced** (DVD, TV-Aufnahmen, `field_order`): auf der GPU mit `vpp_qsv=deinterlace=2` (zusammen mit Skalieren/Tone-Mapping), in Software `bwdif`; nie unverändert kopiert.
 - **Decodieren auf der GPU** nur, was die iGPU kann (8 Bit 4:2:0; 10 Bit 4:2:0 bei HEVC, AV1, VP9); sonst (10-Bit-H.264, 4:4:4) in Software und hochladen (`hwupload`).
 - **Ein Auftrag je Gerät und Item** (eindeutiger Index); Auswahlen werden nacheinander angelegt, damit Doppeltipp und zwei Geräte mit derselben Sammlung nicht kollidieren.
+- **Vor jedem Transcodieren** holt die Warteschlange Pfad und Angaben frisch aus Jellyfin (mit der Sitzung eines wartenden Geräts): ersetzte oder umbenannte Dateien klappen so auch bei „Erneut versuchen“ und erneutem Download. Ohne Antwort von Jellyfin bleibt der gespeicherte Stand.
+- **Fehlertexte für die App** sind kurz und deutsch („Die Quelldatei ist nicht lesbar.“, „Das Umwandeln ist fehlgeschlagen.“, „Das Ergebnis war fehlerhaft.“); Pfade und ffmpeg-Ausgabe stehen nur im Log.
 - **Unerwartete Fehler** (ffmpeg fehlt, Datei nicht lesbar, …) lassen die Datei „fehlgeschlagen“ zurück statt hängen; „Erneut versuchen“ geht.
 - **Erzwungene Bild-Untertitel** anhand der Statistik-Tags von mkvmerge (`NUMBER_OF_FRAMES`); kein Durchlesen der Datei. Verglichen wird nur innerhalb von Text- oder Bild-Untertiteln (PGS hat etwa zwei Pakete je Einblendung). Am echten „The Fall Guy“ geprüft: Deutsch 82 Einblendungen (erzwungen) gegen 4173 und 6067.
 - **Länge prüfen** an der Videospur (Matroska-Tag `DURATION`), nicht an der längsten Spur der Quelle.

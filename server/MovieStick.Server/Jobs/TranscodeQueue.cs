@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using MovieStick.Server.Data;
+using MovieStick.Server.Jellyfin;
 using MovieStick.Server.Media;
 
 namespace MovieStick.Server.Jobs;
@@ -160,6 +161,7 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
         Variant? variant = null;
         try
         {
+            await RefreshSourceAsync(scope.ServiceProvider, db, variantId, stoppingToken);
             // Under the job lock, and with this transcode already registered: a cancel either came before (no active
             // job any more, nothing to do) or comes after (it finds the running transcode and stops it).
             variant = await JobLock.RunAsync(async () =>
@@ -215,10 +217,11 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
             // be retried from the app.
             logger.LogWarning(e, "Transcoding {Title} failed", variant?.Title ?? variantId);
             if (File.Exists(output)) File.Delete(output);
-            var message = e is MediaException ? e.Message : $"{e.GetType().Name}: {e.Message}";
+            // The details (paths, ffmpeg's output) are in the log; the app gets a short reason.
+            var reason = e is MediaException media ? media.Reason : "Das Vorbereiten ist fehlgeschlagen.";
             await db.Variants.Where(v => v.Id == variantId).ExecuteUpdateAsync(v => v
                 .SetProperty(x => x.State, VariantState.Failed)
-                .SetProperty(x => x.Error, message.Length > 2000 ? message[..2000] : message), CancellationToken.None);
+                .SetProperty(x => x.Error, reason), CancellationToken.None);
         }
         finally
         {
@@ -239,6 +242,35 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
         catch (Exception e)
         {
             logger.LogWarning(e, "Cleaning up the cache failed");
+        }
+    }
+
+    /// <summary>Path and details as Jellyfin has them now (the file may have been replaced or renamed since it was
+    /// chosen), read with the session of a device that waits for it. If Jellyfin cannot tell, the stored ones stay.</summary>
+    private async Task RefreshSourceAsync(IServiceProvider services, MovieStickDb db, string variantId, CancellationToken ct)
+    {
+        var waiting = await db.Jobs.Where(j => j.VariantId == variantId && j.State == JobState.Active)
+            .Select(j => new { j.Variant!.ItemId, j.Device!.Id, j.Device.Name, j.Device.JellyfinToken, j.Device.JellyfinUserId })
+            .FirstOrDefaultAsync(ct);
+        if (waiting is null) return;
+        try
+        {
+            var jellyfin = services.GetRequiredService<JellyfinClient>();
+            var item = await jellyfin.GetItemWithMediaAsync(
+                new JellyfinDevice(waiting.Id, waiting.Name, waiting.JellyfinToken), waiting.JellyfinUserId, waiting.ItemId, ct);
+            if (item?.Path is not { Length: > 0 } path) return;
+            var metadata = ItemMetadata.From(item);
+            var json = System.Text.Json.JsonSerializer.Serialize(metadata, Json);
+            await db.Variants.Where(v => v.Id == variantId && v.State == VariantState.Queued).ExecuteUpdateAsync(v => v
+                .SetProperty(x => x.SourcePath, path)
+                .SetProperty(x => x.Title, metadata.DisplayTitle)
+                .SetProperty(x => x.OriginalLanguage, item.OriginalLanguage)
+                .SetProperty(x => x.RuntimeSeconds, metadata.RuntimeSeconds)
+                .SetProperty(x => x.MetadataJson, json), ct);
+        }
+        catch (Exception e) when (e is JellyfinUnauthorizedException or JellyfinUnavailableException)
+        {
+            logger.LogInformation("Jellyfin could not refresh {Variant}: {Message}; using the stored path", variantId, e.Message);
         }
     }
 

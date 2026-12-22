@@ -18,9 +18,9 @@ public sealed class Transcoder(MediaProbe probe, IOptions<MovieStickOptions> opt
         var settings = options.Value.Transcode;
         var hardware = settings.HardwareAcceleration.Equals("qsv", StringComparison.OrdinalIgnoreCase);
         var source = await probe.ProbeAsync(request.Source, ct);
-        if (source.DurationSeconds <= 0) throw new MediaException($"{request.Source} has no duration.");
+        if (source.DurationSeconds <= 0) throw new MediaException($"{request.Source} has no duration.", MediaException.Unreadable);
         var tracks = TrackSelection.Select(source, request.Languages, request.OriginalLanguage);
-        if (tracks.Audio.Count == 0) throw new MediaException($"{request.Source} has no audio track.");
+        if (tracks.Audio.Count == 0) throw new MediaException($"{request.Source} has no audio track.", "Die Quelldatei hat keine Tonspur.");
 
         Directory.CreateDirectory(Path.GetDirectoryName(request.Output)!);
         var temporary = request.Output + ".part";
@@ -106,12 +106,12 @@ public sealed class Transcoder(MediaProbe probe, IOptions<MovieStickOptions> opt
             ? Math.Abs(actual - expected) <= 2
             : actual <= expected + 2 && actual >= expected - Math.Max(2, expected * 0.05);
         if (!fits)
-            throw new MediaException($"Result is {actual:0.0} s long, the source video {expected:0.0} s.");
+            throw new MediaException($"Result is {actual:0.0} s long, the source video {expected:0.0} s.", MediaException.BadResult);
         var trackCount = 1 + tracks.Audio.Count + tracks.Subtitles.Count;
         if (output.Streams.Count != trackCount)
-            throw new MediaException($"Result has {output.Streams.Count} tracks instead of {trackCount}.");
+            throw new MediaException($"Result has {output.Streams.Count} tracks instead of {trackCount}.", MediaException.BadResult);
         if (output.MainVideo?.Codec != "hevc")
-            throw new MediaException("Result has no HEVC video.");
+            throw new MediaException("Result has no HEVC video.", MediaException.BadResult);
     }
 
     /// <summary>Video rate of the result: everything minus the audio tracks at their nominal rate.</summary>

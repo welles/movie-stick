@@ -155,10 +155,15 @@ public class JobTests
 
         var job = (await JobsAsync(client)).Single()!;
         Assert.Equal("failed", job["state"]!.GetValue<string>());
-        Assert.Contains("ffprobe", job["error"]!.GetValue<string>());
+        // A short reason for the app; paths and ffprobe's output stay in the log.
+        Assert.Equal("Die Quelldatei ist nicht lesbar.", job["error"]!.GetValue<string>());
 
+        // Meanwhile the file is back in Jellyfin (fixed or replaced): the retry uses its path as Jellyfin has it now.
+        app.Jellyfin.BrokenItemId = null;
         var retried = await client.PostAsync($"/api/jobs/{job["id"]}/retry", null);
         Assert.Equal("queued", (await retried.Content.ReadFromJsonAsync<JsonObject>())!["state"]!.GetValue<string>());
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        Assert.Equal("ready", (await JobsAsync(client)).Single()!["state"]!.GetValue<string>());
     }
 
     [Fact]
