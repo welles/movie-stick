@@ -95,6 +95,18 @@ data class StickContent(
         .sortedWith(compareBy({ it.item.item.seasonNumber ?: 0 }, { it.item.item.episodeNumber ?: 0 }))
     val totalBytes: Long get() = titles.sumOf { it.sizeBytes }
 
+    /** This content without the titles [ids] (deleted), and series or collections left with none of theirs. */
+    fun without(ids: Set<String>): StickContent {
+        val left = titles.filter { it.id !in ids }
+        val leftIds = left.map { it.id }.toSet()
+        val seriesIds = left.mapNotNull { it.item.item.seriesId }.toSet()
+        return copy(
+            titles = left,
+            series = series.filter { it.info.jellyfinId in seriesIds },
+            collections = collections.filter { c -> c.info.movieIds.any { it in leftIds } },
+        )
+    }
+
     /** A season as a whole (spec 3.4). */
     fun season(seriesId: String, number: Int): List<StickTitle> = episodes(seriesId).filter { (it.item.item.seasonNumber ?: 0) == number }
 

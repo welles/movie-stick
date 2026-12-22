@@ -138,4 +138,21 @@ class StickEraserTest {
         runCatching { StickEraser.delete(root, writer, content.titles.filter { it.id == "m1" || it.id == "e2" }, emptySet(), deleted) }
         assertEquals(setOf("m1"), deleted)
     }
+
+    @Test
+    fun `during a transfer no folder is removed`() {
+        val root = stick()
+        val content = StickIndexer.index(root, "s1")
+        assertEquals(setOf("e3"), StickEraser.delete(root, MemoryWriter(root = root), content.titles.filter { it.id == "e3" }, emptySet(), tidy = false))
+        assertNotNull(root.at("Serien/Babylon Berlin/Staffel 02"))
+        assertNull(root.at("Serien/Babylon Berlin/Staffel 02/S02E01 - Folge 1.mkv"))
+    }
+
+    @Test
+    fun `the list without deleted titles drops emptied series and collections`() {
+        val content = StickIndexer.index(stick(), "s1").without(setOf("m1", "e1", "e2", "e3"))
+        assertEquals(listOf("m2"), content.titles.map { it.id })
+        assertEquals(emptyList<String>(), content.series.map { it.info.jellyfinId })
+        assertEquals(listOf("c2"), content.collections.map { it.info.jellyfinId })
+    }
 }
