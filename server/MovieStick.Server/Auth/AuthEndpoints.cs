@@ -98,10 +98,13 @@ internal static class AuthEndpoints
         {
             var current = context.Device();
             await jellyfin.LogoutAsync(current.Jellyfin, ct);
-            db.Devices.Remove(current.Device);
-            await db.SaveChangesAsync(ct);
-            // Its jobs went with it (cascade).
-            await queue.DropUnwantedAsync(db);
+            await JobLock.RunAsync(async () =>
+            {
+                db.Devices.Remove(current.Device);
+                await db.SaveChangesAsync(ct);
+                // Its jobs went with it (cascade).
+                await queue.DropUnwantedAsync(db);
+            }, ct);
             return Results.NoContent();
         }).RequireAuthorization();
     }
@@ -117,9 +120,13 @@ internal static class AuthEndpoints
             // The installation now belongs to another account: end the old account's Jellyfin session and start the
             // device over, so nothing of the old account (its jobs) carries over.
             await jellyfin.LogoutAsync(new JellyfinDevice(entity.Id, entity.Name, entity.JellyfinToken), ct);
-            db.Devices.Remove(entity);
-            await db.SaveChangesAsync(ct);
-            await queue.DropUnwantedAsync(db);
+            var old = entity;
+            await JobLock.RunAsync(async () =>
+            {
+                db.Devices.Remove(old);
+                await db.SaveChangesAsync(ct);
+                await queue.DropUnwantedAsync(db);
+            }, ct);
             entity = null;
         }
         if (entity is null)

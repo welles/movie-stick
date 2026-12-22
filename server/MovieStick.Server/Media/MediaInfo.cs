@@ -107,7 +107,8 @@ internal sealed class FfprobeStream
             ColorTransfer,
             Channels,
             long.TryParse(frames, CultureInfo.InvariantCulture, out var count) ? count : null,
-            ParseDuration(Duration, Tag("DURATION")),
+            // mkvmerge may write it with a language suffix too (DURATION-eng).
+            ParseDuration(Duration, Tags?.FirstOrDefault(t => t.Key.StartsWith("DURATION", StringComparison.OrdinalIgnoreCase)).Value),
             FieldOrder);
     }
 
