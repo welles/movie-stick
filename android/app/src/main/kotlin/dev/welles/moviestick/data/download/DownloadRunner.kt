@@ -196,8 +196,10 @@ class DownloadRunner(
                     stick.refresh()
                     return done(INSERT)
                 }
-                fail(next.id, "Ließ sich nicht auf den Stick schreiben.")
                 skip += next.id
+                // Full meanwhile (free space unknown before, or the margin too small): a pause, not a failure of
+                // this title, so it goes on by itself once there is space.
+                if (isNoSpace(e)) full = true else fail(next.id, "Ließ sich nicht auf den Stick schreiben.")
             }
             stick.scan()
             jobs = try {
@@ -215,6 +217,15 @@ class DownloadRunner(
         } else {
             scheduler.later(30.seconds)
             RunResult.DONE
+        }
+    }
+
+    private fun isNoSpace(e: Exception): Boolean {
+        val free = stick.freeBytes()
+        if (free != null) return free < NO_SPACE_BELOW
+        return generateSequence(e as Throwable) { it.cause }.take(5).any { cause ->
+            val message = cause.message.orEmpty()
+            message.contains("ENOSPC") || message.contains("No space", ignoreCase = true)
         }
     }
 
@@ -278,5 +289,7 @@ class DownloadRunner(
         /** How long a pause that only an event ends keeps the job list from starting runs. */
         const val BLOCKING_PAUSE = 5 * 60 * 1000L
         const val MAX_MISSES = 10
+        /** A write failing with less free than this counts as a full stick. */
+        const val NO_SPACE_BELOW = 64L * 1024 * 1024
     }
 }

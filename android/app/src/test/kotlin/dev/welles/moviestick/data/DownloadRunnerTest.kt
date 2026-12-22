@@ -90,9 +90,10 @@ class DownloadRunnerTest {
     }
 
     /** Writes fail for names containing [refused] (a name the stick does not take). */
-    private class PickyWriter(root: MemoryNode, private val refused: String?) : StickWriter by MemoryWriter(root = root) {
+    private class PickyWriter(root: MemoryNode, private val refused: String?, private val full: Boolean) : StickWriter by MemoryWriter(root = root) {
         override fun createFile(parent: StickNode, name: String): StickNode {
             if (refused != null && name.contains(refused)) throw java.io.IOException("refused")
+            if (full) throw java.io.IOException("write failed: ENOSPC (No space left on device)")
             return (parent as MemoryNode).file(name)
         }
     }
@@ -102,6 +103,7 @@ class DownloadRunnerTest {
         var present = true
         var free: Long? = null
         var refused: String? = null
+        var fillsUp = false
         override val state = MutableStateFlow<StickState>(StickState.Reading)
         var stickId = "stick"
         var scanWorks = true
@@ -111,7 +113,7 @@ class DownloadRunnerTest {
             return true
         }
         override fun refresh() = Unit
-        override fun openForWriting(): Pair<StickNode, StickWriter>? = if (present) root to PickyWriter(root, refused) else null
+        override fun openForWriting(): Pair<StickNode, StickWriter>? = if (present) root to PickyWriter(root, refused, fillsUp) else null
         override fun freeBytes() = free
         override fun delete(uri: String): Boolean {
             fun find(node: MemoryNode): MemoryNode? =
@@ -300,5 +302,18 @@ class DownloadRunnerTest {
         // Gone for longer (left home): a later run takes over.
         assertEquals(RunResult.DONE, runner.run(keepWaiting = { true }))
         assertEquals(listOf(15.minutes), trigger.laters)
+    }
+
+    @Test
+    fun aStickFillingUpUnnoticedPausesInsteadOfFailingEveryTitle() = runTest {
+        api.add("a", "Alpha")
+        api.add("b", "Beta")
+        stick.fillsUp = true
+        runner.run()
+        assertEquals(DownloadRunner.FULL, runner.status.value.paused)
+        assertTrue(runner.status.value.failed.isEmpty())
+        stick.fillsUp = false
+        runner.run()
+        assertEquals(listOf("ja", "jb"), api.confirmed)
     }
 }
