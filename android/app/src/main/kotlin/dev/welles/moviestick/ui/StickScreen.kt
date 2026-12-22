@@ -247,7 +247,7 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
     }
 
     actions?.let { title ->
-        val watched = progress[title.id]?.played == true && progress[title.id]?.positionSeconds == 0L
+        val watched = progress[title.id]?.played == true
         AlertDialog(
             onDismissRequest = { actions = null },
             title = { Text(displayName(title)) },
