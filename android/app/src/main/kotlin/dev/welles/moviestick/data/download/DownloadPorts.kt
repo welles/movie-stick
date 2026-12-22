@@ -13,6 +13,8 @@ interface DownloadStick {
     suspend fun scan(): Boolean
     /** When the stick was last read completely (by anyone), 0 if not yet: the state shows that content then. */
     val lastRead: Long
+    /** Something is written to the stick: what was read before no longer counts as fresh. */
+    fun invalidate()
     fun refresh()
     /** The MovieStick folder and a writer, or null without a stick; throws if the stick cannot be set up. */
     fun openForWriting(): Pair<StickNode, StickWriter>?

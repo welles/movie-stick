@@ -123,6 +123,10 @@ class StickRepository(
     override var lastRead = 0L
         private set
 
+    override fun invalidate() {
+        lastRead = 0
+    }
+
     override suspend fun scan(): Boolean = scanning.withLock { scanSafely() }
 
     /** A stick can vanish or refuse writing at any moment (pulled out, write-protected, full): then it counts as

@@ -211,7 +211,7 @@ private fun CatalogGrid(vm: CatalogViewModel, jobs: List<JobInfo>) {
             state = vm.gridState,
         ) {
             itemsIndexed(list.items, key = { _, item -> item.id }) { index, item ->
-                if (index >= list.items.size - 12) LaunchedEffect(list.items.size) { vm.loadMore() }
+                if (index >= list.items.size - 12) LaunchedEffect(list.items.size) { vm.loadMore(auto = true) }
                 val badge = when {
                     item.id in onStick -> "Auf dem Stick"
                     item.id in chosen -> "Kommt auf den Stick"
@@ -223,7 +223,7 @@ private fun CatalogGrid(vm: CatalogViewModel, jobs: List<JobInfo>) {
             if (list.error != null && !list.loading) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(list.error!!, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = vm::loadMore) { Text("Erneut versuchen") }
+                    TextButton(onClick = { vm.loadMore() }) { Text("Erneut versuchen") }
                 }
             }
             if (list.loading) item(span = { GridItemSpan(maxLineSpan) }) {

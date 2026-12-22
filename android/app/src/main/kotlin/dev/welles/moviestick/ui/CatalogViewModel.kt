@@ -139,9 +139,11 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         loading = viewModelScope.launch { load(start = 0) }
     }
 
-    fun loadMore() {
+    /** The next page; [auto] (scrolled near the end) not after a failed one, only "Erneut versuchen" retries. */
+    fun loadMore(auto: Boolean = false) {
         if (!online) return
         val state = _list.value
+        if (auto && state.error != null) return
         if (state.loading || !state.hasMore || loading?.isActive == true) return
         _list.update { it.copy(loading = true, error = null) }
         loading = viewModelScope.launch { load(start = state.items.size) }
