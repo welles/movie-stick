@@ -60,5 +60,5 @@ Getestet auf dem Server (i7-14700, UHD 770) mit dem `jellyfin-ffmpeg` des Jellyf
 - **Größenschätzung** schon beim Auswählen aus Jellyfins Spurliste (dieselben Regeln), ohne die Datei zu lesen; genaue Größe nach dem Transcodieren.
 - **Image**: `jellyfin-ffmpeg7` (7.1.4, Ubuntu noble) aus Jellyfins Paketquelle; bringt den Intel-Treiber `iHD` selbst mit, braucht keine Gruppe für `/dev/dri/renderD128`.
 - **`--plan`** gibt die ffmpeg-Argumente für eine ffprobe-JSON aus, ohne etwas zu starten (zum Ausprobieren auf dem Server).
-- **Erprobt auf dem Server** (Argumente aus `--plan`, ausgeführt mit Jellyfins ffmpeg): „The Crown“ S03E06 (56 min, 1,95 GB) in 9,5 min zu 239 MB, Spuren und Markierungen wie geplant.
+- **Erprobt auf dem Server** (Argumente aus `--plan`, ausgeführt mit Jellyfins ffmpeg): „The Crown“ S03E06 (56 min, 1,95 GB) in 9,5 min zu 239 MB, Spuren und Markierungen wie geplant. „The Fall Guy“ (2 h 26 min, 42-GB-Remux, 7.1 TrueHD, PGS) in 26,6 min zu 1,26 GB (Video ≈ 0,9 Mbit/s), PGS übernommen, erzwungene Spur erkannt und markiert.
 - **Offen**: Gleiche Tonfassung in zwei Formaten (z. B. Deutsch 7.1 TrueHD und 5.1 AC3) wird nach der Regel „alle Spuren“ doppelt übernommen.

@@ -32,7 +32,7 @@ public sealed record TranscodePlan(IReadOnlyList<string> Arguments, bool CopiesV
         foreach (var track in tracks.Audio) args.AddRange(["-map", $"0:{track.SourceIndex}"]);
         foreach (var track in tracks.Subtitles) args.AddRange(["-map", $"0:{track.SourceIndex}"]);
         // Own metadata only: statistics tags of the source (bit rate, frame counts) would be wrong afterwards.
-        args.AddRange(["-map_metadata", "-1", "-map_chapters", "0", "-metadata", $"title={title}"]);
+        args.AddRange(["-map_metadata", "-1", "-map_chapters", "0", "-metadata", $"title={title}", "-disposition:v:0", "default"]);
 
         // Video
         if (copy)
