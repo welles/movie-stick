@@ -37,15 +37,12 @@ internal static class JobEndpoints
             if (!JellyfinIds.IsValid(body.ItemId)) return NotFound();
             if (Parse(body.Quality, body.Languages) is not ({ } profile, { } mode)) return InvalidSetting();
             var device = context.Device();
-            await JobLock.Semaphore.WaitAsync(ct);
-            try
-            {
-                return await CreateJobsAsync(body, profile, mode, device, planner, db, queue, time, ct);
-            }
-            finally
-            {
-                JobLock.Semaphore.Release();
-            }
+            // Jellyfin first, outside the lock: a slow Jellyfin must not hold up downloads, cancels and the queue.
+            JobPlanner.Plan? plan;
+            try { plan = await planner.ExpandAsync(device.Jellyfin, device.UserId, body.ItemId, ct); }
+            catch (ArgumentException e) { return Results.BadRequest(new ApiError("invalid_request", e.Message)); }
+            if (plan is null) return NotFound();
+            return await JobLock.RunAsync(() => CreateJobsAsync(body, plan, profile, mode, device, db, queue, time, ct), ct);
         });
 
         jobs.MapGet("/", async (HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
@@ -111,13 +108,19 @@ internal static class JobEndpoints
         });
 
         // The app deleted titles from the stick: their files may leave the cache, and they can be chosen again.
-        app.MapPost("/api/stick/removed", async (RemovedRequest body, HttpContext context, MovieStickDb db, CancellationToken ct) =>
+        app.MapPost("/api/stick/removed", async (RemovedRequest body, HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
         {
             if (body.ItemIds is null) return Results.BadRequest(new ApiError("invalid_request", "itemIds fehlt."));
-            var removed = await db.Jobs
-                .Where(j => j.DeviceId == context.Device().Device.Id && j.State == JobState.Downloaded && body.ItemIds.Contains(j.ItemId))
-                .ExecuteDeleteAsync(ct);
-            return Results.Ok(new { removed });
+            var deviceId = context.Device().Device.Id;
+            return await JobLock.RunAsync(async () =>
+            {
+                var removed = await db.Jobs
+                    .Where(j => j.DeviceId == deviceId && j.State == JobState.Downloaded && body.ItemIds.Contains(j.ItemId))
+                    .ExecuteDeleteAsync(ct);
+                // An evicted file (variant without file) nobody refers to any more goes with them.
+                await queue.DropUnwantedAsync(db);
+                return Results.Ok(new { removed });
+            }, ct);
         }).RequireAuthorization();
 
         var variants = app.MapGroup("/api/variants").RequireAuthorization();
@@ -162,14 +165,9 @@ internal static class JobEndpoints
         });
     }
 
-    private static async Task<IResult> CreateJobsAsync(CreateJobsRequest body, QualityProfile profile, LanguageMode mode, CurrentDevice device,
-        JobPlanner planner, MovieStickDb db, TranscodeQueue queue, TimeProvider time, CancellationToken ct)
+    private static async Task<IResult> CreateJobsAsync(CreateJobsRequest body, JobPlanner.Plan plan, QualityProfile profile, LanguageMode mode,
+        CurrentDevice device, MovieStickDb db, TranscodeQueue queue, TimeProvider time, CancellationToken ct)
     {
-        JobPlanner.Plan? plan;
-        try { plan = await planner.ExpandAsync(device.Jellyfin, device.UserId, body.ItemId, ct); }
-        catch (ArgumentException e) { return Results.BadRequest(new ApiError("invalid_request", e.Message)); }
-        if (plan is null) return NotFound();
-
         var present = await ItemsOnDeviceAsync(db, device.Device.Id, plan.Items.Select(i => i.Id).ToList(), ct);
         var sequence = (await db.Jobs.MaxAsync(j => (long?)j.Sequence, ct) ?? 0) + 1;
         var now = time.GetUtcNow();

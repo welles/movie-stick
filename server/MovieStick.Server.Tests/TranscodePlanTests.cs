@@ -91,7 +91,7 @@ public class TranscodePlanTests
     {
         var dvd = Media("mpeg2video", 720, 576, 4_000_000_000, fieldOrder: "tt");
         Assert.Contains(Plan(dvd).Arguments, a => a.StartsWith("vpp_qsv=deinterlace=2:w=720:h=576", StringComparison.Ordinal));
-        Assert.Contains(Plan(dvd, hardware: false).Arguments, a => a.StartsWith("bwdif,scale=", StringComparison.Ordinal));
+        Assert.Contains(Plan(dvd, hardware: false).Arguments, a => a.StartsWith("bwdif=mode=send_frame,scale=", StringComparison.Ordinal));
         Assert.Contains(Plan(Media("h264", 1920, 1080, 10_000_000_000)).Arguments, a => a.StartsWith("scale_qsv=", StringComparison.Ordinal));
         Assert.False(Plan(Media("hevc", 1920, 1080, 800_000_000, fieldOrder: "bb")).CopiesVideo);
     }
