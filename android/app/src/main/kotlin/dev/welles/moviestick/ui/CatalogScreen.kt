@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -82,13 +83,14 @@ import java.util.Locale
 
 /** The "Hinzufügen" tab at home (spec 3.2, 6.2): lists, details beside them on a tablet or on their own on a phone. */
 @Composable
-fun CatalogScreen(modifier: Modifier = Modifier) {
+fun CatalogScreen(online: Boolean, modifier: Modifier = Modifier) {
     val vm = containerViewModel { CatalogViewModel(it) }
+    // Also loads what is missing once the home check answered.
+    LaunchedEffect(online) { vm.setOnline(online) }
     val snackbar = remember { SnackbarHostState() }
     val message by vm.message.collectAsStateWithLifecycle()
     val warning by vm.spaceWarning.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { if (vm.list.value.items.isEmpty() && !vm.list.value.loading) vm.reload() }
     // Search as one types, after a short pause.
     LaunchedEffect(vm.search) {
         if (vm.search.trim() == vm.searched) return@LaunchedEffect
@@ -191,7 +193,14 @@ private fun CatalogGrid(vm: CatalogViewModel, jobs: List<JobInfo>) {
 
     when {
         list.items.isEmpty() && list.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        list.items.isEmpty() && list.error != null -> Message(Modifier, list.error!!)
+        list.items.isEmpty() && list.error != null -> Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(list.error!!, Modifier.padding(horizontal = 24.dp), textAlign = TextAlign.Center)
+            TextButton(onClick = vm::reload) { Text("Erneut versuchen") }
+        }
         list.items.isEmpty() -> Message(Modifier, if (vm.search.isBlank()) "Hier ist nichts" else "Nichts gefunden")
         else -> LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),

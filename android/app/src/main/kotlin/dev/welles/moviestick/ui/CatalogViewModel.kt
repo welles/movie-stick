@@ -104,7 +104,21 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /** The list from the start (new section, search or sort). */
+    /** Whether the server is known to be this home's right now. Not while the home check is pending (back in the
+     *  foreground): the device may be elsewhere, and the token must not go to another host at the address. The
+     *  screen stays (list and scroll position) but asks nothing until it is known. */
+    var online = false
+        private set
+
+    fun setOnline(value: Boolean) {
+        online = value
+        if (!value) return
+        if (section == Section.Jobs) refreshJobs()
+        else if ((_list.value.items.isEmpty() && !_list.value.loading) || search.trim() != searched) reload()
+    }
+
     fun reload() {
+        if (!online) return
         loading?.cancel()
         if (section == Section.Jobs) return refreshJobs()
         searched = search.trim()
@@ -114,6 +128,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun loadMore() {
+        if (!online) return
         val state = _list.value
         if (state.loading || !state.hasMore || loading?.isActive == true) return
         _list.update { it.copy(loading = true, error = null) }
@@ -152,6 +167,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun loadDetail(item: LibraryItem) {
+        if (!online) return
         viewModelScope.launch {
             val api = container.api
             val quality = container.settings.effectiveQuality()
@@ -187,6 +203,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
 
     /** "Auf den Stick": warns first if the stick is too small for this and the open jobs (spec 3.2). */
     fun choose(itemId: String, estimate: Estimate?, force: Boolean = false) {
+        if (!online) return
         _spaceWarning.value = null
         val free = (container.stick.state.value as? StickState.Ready)?.freeBytes
         val needed = (estimate?.estimatedBytes ?: 0) + _jobs.value.filter { it.isOpen }.sumOf { it.bytes }
@@ -222,6 +239,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refreshJobs() {
+        if (!online) return
         viewModelScope.launch {
             try {
                 val jobs = container.api.jobs()
@@ -240,6 +258,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun cancel(job: JobInfo) {
+        if (!online) return
         viewModelScope.launch {
             try {
                 container.downloads.cancel(job) { container.api.cancelJob(job.id) }
@@ -253,6 +272,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     /** A failed transfer is tried again here; a file the server could not make is made again there. */
     fun retry(job: JobInfo) {
         if (job.id in downloads.value.failed) return container.downloads.retry(job.id)
+        if (!online) return
         viewModelScope.launch {
             try {
                 container.api.retryJob(job.id)

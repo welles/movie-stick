@@ -44,6 +44,8 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         /** Free bytes on the stick, null if unknown. */
         freeBytes: () -> Long? = { null },
         isCancelled: () -> Boolean = { false },
+        /** The title is complete on the stick (its json written), called before the server is told. */
+        onStored: () -> Unit = {},
     ) =
         withContext(Dispatchers.IO) {
             val variantId = job.variantId ?: throw ApiException("not_ready", "Die Datei ist noch nicht fertig.")
@@ -59,6 +61,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                 // Already there (loaded by another device, or the confirmation got lost); posters missed by an
                 // interruption come now.
                 decorate(item, place, root, writer)
+                onStored()
                 api.downloaded(job.id)
                 return@withContext
             }
@@ -66,7 +69,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                 sha256(writer, video).equals(item.sha256, ignoreCase = true)
             ) {
                 // Checked and renamed, but stopped before its (new) json: taken as it is instead of loaded again.
-                finish(job, item, place, root, writer)
+                finish(job, item, place, root, writer, onStored)
                 return@withContext
             }
 
@@ -78,11 +81,12 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             }
             video?.let { writer.delete(it) }
             writer.rename(part, place.videoName)
-            finish(job, item, place, root, writer)
+            finish(job, item, place, root, writer, onStored)
         }
 
-    private suspend fun finish(job: JobInfo, item: StickItem, place: Place, root: StickNode, writer: StickWriter) {
+    private suspend fun finish(job: JobInfo, item: StickItem, place: Place, root: StickNode, writer: StickWriter, onStored: () -> Unit) {
         writer.writeText(place.folder, place.metadataName, json.encodeToString(StickItem.serializer(), item))
+        onStored()
         decorate(item, place, root, writer)
         api.downloaded(job.id)
     }

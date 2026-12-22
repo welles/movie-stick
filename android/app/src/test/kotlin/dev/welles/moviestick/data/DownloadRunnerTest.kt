@@ -79,7 +79,9 @@ class DownloadRunnerTest {
         override suspend fun image(itemId: String, maxWidth: Int): ByteArray? = null
         override suspend fun item(itemId: String) = ItemDetails(itemId, "series", "Serie")
         override suspend fun collection(collectionId: String) = CollectionDetails(ItemDetails(collectionId, "collection", "S"), emptyList())
+        var confirmFails = false
         override suspend fun downloaded(jobId: String) {
+            if (confirmFails) throw ApiException("unreachable", "weg")
             confirmed += jobId
             jobList.replaceAll { if (it.id == jobId) it.copy(state = "downloaded") else it }
         }
@@ -299,5 +301,13 @@ class DownloadRunnerTest {
         stick.scanWorks = false
         runner.run()
         assertTrue(api.removed.isEmpty())
+    }
+
+    @Test
+    fun thePlacementIsKeptAlsoWhenTheConfirmationIsLost() = runTest {
+        api.add("a", "Alpha")
+        api.confirmFails = true
+        runner.run()
+        assertEquals("stick", placements.map["ja"])
     }
 }

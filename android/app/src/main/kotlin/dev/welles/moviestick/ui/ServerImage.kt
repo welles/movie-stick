@@ -17,16 +17,25 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+
+/** False while it is not known that the server is this home's: posters then come only from the cache, and the
+ *  token is not sent. */
+val LocalOnline = androidx.compose.runtime.compositionLocalOf { true }
 
 /** A poster from the server (Jellyfin through its image cache), with the device token; the title if there is none. */
 @Composable
 fun ServerImage(url: String, token: String?, title: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val request = remember(url, token) {
+    val online = LocalOnline.current
+    val request = remember(url, token, online) {
         ImageRequest.Builder(context)
             .data(url)
-            .httpHeaders(NetworkHeaders.Builder().apply { token?.let { set("Authorization", "Bearer $it") } }.build())
+            .apply {
+                if (online) httpHeaders(NetworkHeaders.Builder().apply { token?.let { set("Authorization", "Bearer $it") } }.build())
+                else networkCachePolicy(CachePolicy.DISABLED)
+            }
             .build()
     }
     SubcomposeAsyncImage(
