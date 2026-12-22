@@ -23,3 +23,22 @@ Was sich während der Umsetzung entschieden hat und nicht schon in der [Spezifik
 - **Bilder** als JPEG in 100-px-Breitenstufen (100–1920). Auf Platte (`<Cache>/images`, Bild-Tag im Namen, `immutable`) kommt nur ein Bild, dessen Tag der aktuelle in Jellyfin ist; ohne oder mit veraltetem Tag liefert der Server das aktuelle Bild ungespeichert (eine Stunde Browser-Cache). So füllen erfundene Tags den Cache nicht, und ein geändertes Poster erscheint. Bilder brauchen das Geräte-Token wie alles andere.
 - **Originalsprache**: Jellyfin 12.4 liefert `OriginalLanguage`; die Spec nutzt sie jetzt für „Original“ (4.2).
 - **Relative Pfade** in der Konfiguration (lokale Entwicklung) werden beim Start absolut gemacht. Lokal immer mit dem Launch-Profil starten (`dotnet run --project MovieStick.Server`, Umgebung Development, Daten unter `dev-data/`); ohne es gelten die Pfade des Images (`/data`, `/cache`).
+
+## Quick Sync und Qualitätsstufen (Test vor Schritt 3)
+
+Getestet auf dem Server (i7-14700, UHD 770) mit dem `jellyfin-ffmpeg` des Jellyfin-Containers an „The Fall Guy“ (42-GB-Remux, 1080p H.264) und „John Wick 4“ (1080p AV1), je eine Minute; Qualität mit VMAF gegen eine praktisch verlustfreie Referenz, auf 1080p hochskaliert.
+
+| Variante | Fall Guy | John Wick |
+|---|---|---|
+| 576p, ICQ 24 | 0,81 Mbit/s · 79 | 0,83 · 80 |
+| 720p, ICQ 26 | 0,72 · 79 | 0,78 · 80 |
+| 720p, ICQ 22 | 1,27 · 84 | 1,27 · 86 |
+| 1080p, ICQ 32 | 0,66 · 83 | 0,68 · 84 |
+| 1080p, ICQ 29 | 0,98 · 87 | 0,92 · 89 |
+| 1080p, ICQ 26 | 1,46 · 91 | 1,29 · 94 |
+
+- **1080p schlägt die kleineren Auflösungen bei gleicher Größe** in jedem Bereich; die Stufen unterscheiden sich daher nur in der Qualität (Spec 4.2).
+- **Tempo**: 1080p 6–8-fache Echtzeit (2-h-Film ≈ 15–20 min), komplett auf der GPU (Decodieren, Skalieren, Encodieren).
+- **Rate Control**: `-global_quality` allein ergibt ICQ. Mit `-maxrate` ohne `-b:v` fällt `hevc_qsv` still auf CQP mit festem QP zurück; deshalb keine Obergrenze im ersten Durchlauf, sondern Prüfung danach und notfalls ein zweiter Durchlauf mit fester Bitrate (VBR).
+- **Springen mit `-ss` vor der Eingabe** landet bei QSV-Decodierung an anderer Stelle als bei Software; für ganze Dateien egal, für Tests aus einer exakt geschnittenen Referenz encodieren.
+- Nicht getestet: Animation, sehr körnige alte Filme, HDR (keine in der Stichprobe).
