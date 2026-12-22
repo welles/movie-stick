@@ -59,7 +59,15 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await RecoverAsync(stoppingToken);
+        try
+        {
+            await RecoverAsync(stoppingToken);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // A file that cannot be cleaned up must not keep the server from starting.
+            logger.LogError(e, "Recovering the queue after the start failed");
+        }
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -152,11 +160,19 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
         Variant? variant = null;
         try
         {
-            variant = await db.Variants.FindAsync([variantId], stoppingToken);
+            // Under the job lock, and with this transcode already registered: a cancel either came before (no active
+            // job any more, nothing to do) or comes after (it finds the running transcode and stops it).
+            variant = await JobLock.RunAsync(async () =>
+            {
+                var found = await db.Variants.FindAsync([variantId], stoppingToken);
+                if (found is null || !await db.Jobs.AnyAsync(j => j.VariantId == variantId && j.State == JobState.Active, stoppingToken))
+                    return null;
+                found.State = VariantState.Transcoding;
+                found.Error = null;
+                await db.SaveChangesAsync(stoppingToken);
+                return found;
+            }, stoppingToken);
             if (variant is null) return;
-            variant.State = VariantState.Transcoding;
-            variant.Error = null;
-            await db.SaveChangesAsync(stoppingToken);
             logger.LogInformation("Transcoding {Title} ({Quality}, {Languages})", variant.Title, variant.Quality, variant.Languages);
 
             var profile = QualityProfiles.Find(variant.Quality) ?? throw new MediaException($"Unknown quality {variant.Quality}.");

@@ -131,7 +131,11 @@ internal static class JobEndpoints
             if (variant is null) return NotFound();
             if (CacheCleaner.RepairIfFileMissing(variant))
             {
-                // The cache lost it: made again; the job shows "queued".
+                // The cache lost it: made again; the job shows "queued". A device that had it already and asks again
+                // waits for it again, so the queue picks it up.
+                var deviceId = context.Device().Device.Id;
+                foreach (var own in await db.Jobs.Where(j => j.VariantId == id && j.DeviceId == deviceId && j.State == JobState.Downloaded).ToListAsync(ct))
+                    own.State = JobState.Active;
                 await db.SaveChangesAsync(ct);
                 queue.Signal();
             }
