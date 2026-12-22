@@ -66,6 +66,12 @@ object StickEraser {
         return deleted
     }
 
+    /** How many of [ids] are off the stick after a deletion: from the stick read again ([onStick], its ids), which
+     *  also counts titles whose files were already gone; without a fresh read, the [found] titles minus those
+     *  [deleted] ones that were not. */
+    fun offStick(ids: Set<String>, onStick: Set<String>?, found: Int, deleted: Int): Int =
+        if (onStick != null) ids.count { it !in onStick } else ids.size - (found - deleted)
+
     /** Deletes [folder] if it holds nothing but files named in [disposable] (those go first). */
     private fun removeIfOnly(folder: StickNode, writer: StickWriter, disposable: Set<String>) {
         val left = folder.children()

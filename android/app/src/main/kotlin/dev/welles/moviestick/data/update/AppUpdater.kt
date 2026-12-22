@@ -148,8 +148,7 @@ class AppUpdater(
         }
         if (s is UpdateState.Downloading || s is UpdateState.Ready) return
         // Only right after the permission screen: days later an update must not install itself without a tap.
-        val pendingVersion = prefs.getInt(KEY_AFTER_PERMISSION, 0)
-            .takeIf { System.currentTimeMillis() - prefs.getLong(KEY_AFTER_PERMISSION_AT, 0) < RESUME_WITHIN_MS } ?: 0
+        val pendingVersion = UpdateRules.resumeVersion(prefs.getInt(KEY_AFTER_PERMISSION, 0), prefs.getLong(KEY_AFTER_PERMISSION_AT, 0), System.currentTimeMillis())
         if (pendingVersion == 0) prefs.edit { remove(KEY_AFTER_PERMISSION) }
         if (pendingVersion != 0) {
             prefs.edit { remove(KEY_AFTER_PERMISSION) }
@@ -219,7 +218,7 @@ class AppUpdater(
             readyFile = file
             _state.value = UpdateState.Ready(release)
             // Right on, unless that would end a film or a transfer started meanwhile: then on the next tap.
-            if (!playing() && !transferring() && !busy()) {
+            if (UpdateRules.installRightAway(playing(), transferring(), busy())) {
                 job = null
                 installDownloaded(release, file)
             }
@@ -318,25 +317,14 @@ class AppUpdater(
             val release = latest()
             lastCheck = System.currentTimeMillis()
             succeeded = true
-            val ready = previous as? UpdateState.Ready
-            when {
-                release == null || release.versionCode <= versionCode -> UpdateState.UpToDate
-                ready != null && ready.release.versionCode == release.versionCode && readyFile?.exists() == true -> ready
-                else -> UpdateState.Available(release)
-            }
+            UpdateRules.afterCheck(previous, release, versionCode, readyFile?.exists() == true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.i(TAG, "Update check failed", e)
             // An install waiting for this check (after the permission) is not done hours later by surprise.
             resumeVersion = null
-            when {
-                previous.release != null -> previous
-                manual -> UpdateState.Failed("Der Server ist nicht erreichbar.")
-                // Not checked: shown as before (nothing, or "Aktuell" from an earlier check).
-                previous == UpdateState.Checking -> UpdateState.Idle
-                else -> previous
-            }
+            UpdateRules.afterFailedCheck(previous, manual)
         }
         currentCoroutineContext().ensureActive()
         if (!_state.compareAndSet(started, result)) return
@@ -444,8 +432,6 @@ class AppUpdater(
         const val APK_NAME = "movie-stick.apk"
         const val KEY_AFTER_PERMISSION = "installAfterPermission"
         const val KEY_AFTER_PERMISSION_AT = "installAfterPermissionAt"
-        /** How long after opening the permission screen the install goes on by itself. */
-        const val RESUME_WITHIN_MS = 10 * 60_000L
         const val KEY_SESSION = "committedSession"
         const val KEY_SESSION_AT = "committedSessionAt"
         const val KEEP_COMMITTED_MS = 60 * 60 * 1000L

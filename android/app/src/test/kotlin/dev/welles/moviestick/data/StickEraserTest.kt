@@ -171,4 +171,13 @@ class StickEraserTest {
         assertNull(root.at("Filme/Das Boot (1981)"))
         assertNotNull(root.at("Serien/Babylon Berlin/Staffel 01/S01E01 - Folge 1.json"))
     }
+
+    @Test
+    fun `the count trusts the stick read again, else what was found and deleted`() {
+        val ids = setOf("a", "b", "c")
+        // b was already gone (stale index), c could not be deleted.
+        assertEquals(2, StickEraser.offStick(ids, onStick = setOf("c", "x"), found = 3, deleted = 1))
+        // No fresh read: c and b were found, only b deleted; a was not on the stick at all.
+        assertEquals(2, StickEraser.offStick(ids, onStick = null, found = 2, deleted = 1))
+    }
 }
