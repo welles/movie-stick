@@ -199,6 +199,7 @@ private fun CatalogGrid(vm: CatalogViewModel, jobs: List<JobInfo>) {
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxSize(),
+            state = vm.gridState,
         ) {
             itemsIndexed(list.items, key = { _, item -> item.id }) { index, item ->
                 if (index >= list.items.size - 12) LaunchedEffect(list.items.size) { vm.loadMore() }

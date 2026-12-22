@@ -140,4 +140,17 @@ class ServerApiTest {
             assertEquals("stick gone", e.message)
         }
     }
+
+    @Test
+    fun anEndedLoginIsReportedWithTheTokenThatWasSent() = runTest {
+        val ended = mutableListOf<String>()
+        var code = "jellyfin_session_ended"
+        val engine = MockEngine { respond("""{"error":"$code","message":"Bitte neu anmelden."}""", HttpStatusCode.Unauthorized, json) }
+        val api = ServerApi(ServerApi.httpClient(engine), connection) { ended += it }
+        runCatching { api.jobs() }
+        assertEquals(listOf("device-token"), ended)
+        code = "invalid_credentials"
+        runCatching { api.jobs() }
+        assertEquals(1, ended.size)
+    }
 }

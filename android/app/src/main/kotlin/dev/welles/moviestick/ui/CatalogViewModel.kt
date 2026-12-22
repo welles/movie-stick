@@ -18,7 +18,11 @@ import dev.welles.moviestick.data.api.Season
 import dev.welles.moviestick.data.download.DownloadStatus
 import dev.welles.moviestick.data.stick.StickState
 import kotlinx.coroutines.Job
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -62,6 +66,9 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     var sort by mutableStateOf(Sort.Added)
         private set
 
+    /** The grid's scroll position, kept while the screen leaves (back from another app, stick briefly gone). */
+    val gridState = LazyGridState()
+
     private val _list = MutableStateFlow(ListState())
     val list: StateFlow<ListState> = _list.asStateFlow()
     private var loading: Job? = null
@@ -102,6 +109,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         if (section == Section.Jobs) return refreshJobs()
         searched = search.trim()
         _list.value = ListState(loading = true)
+        gridState.requestScrollToItem(0)
         loading = viewModelScope.launch { load(start = 0) }
     }
 
@@ -257,6 +265,24 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private var lastKick = 0L
+
+    init {
+        // Another account or server: its library and play state are others, so nothing of the last one stays. The
+        // screen loads again when it shows (after the login).
+        viewModelScope.launch {
+            combine(container.session.account, container.session.serverUrlFlow) { account, url -> account?.userId to url }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    loading?.cancel()
+                    _list.value = ListState()
+                    stack.clear()
+                    _jobs.value = emptyList()
+                    search = ""
+                    searched = ""
+                }
+        }
+    }
 
     private companion object {
         const val PAGE = 60

@@ -55,9 +55,8 @@ class DownloadRunner(
     private var openJobs = false
 
     /** Cancels a job: [cancelAtServer] tells the server; a transfer of it stops, and its part file goes, also when
-     *  it is not being transferred now (interrupted earlier). On failure of [cancelAtServer] it is transferred again. */
+     *  it is not being transferred now (interrupted earlier). If [cancelAtServer] fails, nothing changes. */
     suspend fun cancel(job: JobInfo, cancelAtServer: suspend () -> Unit) {
-        cancelled += job.id
         // Where its part file is, asked before the server may drop the file.
         val item = job.variantId?.takeIf { job.state == "ready" }?.let { variantId ->
             try {
@@ -66,12 +65,9 @@ class DownloadRunner(
                 null
             }
         }
-        try {
-            cancelAtServer()
-        } catch (e: Exception) {
-            cancelled -= job.id
-            throw e
-        }
+        // Only once the server took it: a refused cancel must not cost the bytes already transferred.
+        cancelAtServer()
+        cancelled += job.id
         // A running transfer of it deletes its part itself.
         if (item == null || _status.value.transfer?.jobId == job.id) return
         withContext(Dispatchers.IO) {

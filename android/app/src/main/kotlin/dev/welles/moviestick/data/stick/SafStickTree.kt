@@ -114,7 +114,11 @@ class SafStickWriter(private val resolver: ContentResolver, private val treeUri:
         val renamed = DocumentsContract.renameDocument(resolver, (node as SafStickNode).documentUri, newName)
             ?: throw IOException("Cannot rename ${node.name}")
         val actual = displayName(renamed)
-        if (actual != newName) throw IOException("${node.name} was renamed to $actual instead of $newName")
+        if (actual != newName) {
+            // Under another name it would be neither the part nor the video: back to the part, to be renamed again.
+            runCatching { DocumentsContract.renameDocument(resolver, renamed, node.name) }
+            throw IOException("${node.name} was renamed to $actual instead of $newName")
+        }
         return node(renamed, newName, node.mimeType, node.length)
     }
 

@@ -265,4 +265,17 @@ class DownloaderTest {
         // Non-Latin names are cut by bytes.
         assertTrue(StickNames.clean("映画".repeat(100)).encodeToByteArray().size <= 150)
     }
+
+    @Test
+    fun aNewVariantStoppedBeforeItsJsonGetsItsJson() = runTest {
+        val root = stick()
+        val api = FakeApi(movie())
+        Downloader(api, device).download(job(), root, MemoryWriter(root = root))
+        // The json of an older variant of the same title, same size, other checksum.
+        val json = root.at("Filme/Das Boot (1981)/item.json")!!
+        json.data = json.data.decodeToString().replace(sha, "0".repeat(64)).encodeToByteArray()
+        Downloader(api, device).download(job("j2"), root, MemoryWriter(root = root))
+        assertEquals(listOf(0L), api.offsets)
+        assertTrue(root.at("Filme/Das Boot (1981)/item.json")!!.readText().contains(sha))
+    }
 }

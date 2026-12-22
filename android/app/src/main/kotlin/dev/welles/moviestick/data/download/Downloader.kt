@@ -54,20 +54,28 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
             val metadata = place.folder.child(place.metadataName)
             val existing = metadata?.let { readItem(it) }
             val video = place.folder.child(place.videoName)
-            if (existing?.item?.jellyfinId == item.item.jellyfinId && video != null && video.length == item.sizeBytes) {
+            val same = existing?.item?.jellyfinId == item.item.jellyfinId
+            if (same && existing.sha256.equals(item.sha256, ignoreCase = true) && video != null && video.length == item.sizeBytes) {
                 // Already there (loaded by another device, or the confirmation got lost); posters missed by an
                 // interruption come now.
                 decorate(item, place, root, writer)
                 api.downloaded(job.id)
                 return@withContext
             }
-            if (metadata == null && video != null && video.length == item.sizeBytes && sha256(writer, video).equals(item.sha256, ignoreCase = true)) {
-                // Checked and renamed, but stopped before its json: taken as it is instead of loaded again.
+            if ((metadata == null || same) && video != null && video.length == item.sizeBytes &&
+                sha256(writer, video).equals(item.sha256, ignoreCase = true)
+            ) {
+                // Checked and renamed, but stopped before its (new) json: taken as it is instead of loaded again.
                 finish(job, item, place, root, writer)
                 return@withContext
             }
 
             val part = transfer(variantId, item, place, writer, onProgress, freeBytes, isCancelled)
+            // Cancelled while it was checked: it does not go on the stick.
+            if (isCancelled()) {
+                writer.delete(part)
+                throw DownloadCancelledException()
+            }
             video?.let { writer.delete(it) }
             writer.rename(part, place.videoName)
             finish(job, item, place, root, writer)
