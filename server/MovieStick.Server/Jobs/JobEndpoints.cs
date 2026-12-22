@@ -1,0 +1,238 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using MovieStick.Server.Auth;
+using MovieStick.Server.Data;
+using MovieStick.Server.Media;
+
+namespace MovieStick.Server.Jobs;
+
+/// <summary>Choosing files for the stick, following their state and downloading them (spec 3.2, 4.3, 4.4).</summary>
+internal static class JobEndpoints
+{
+    private static readonly JsonSerializerOptions Json = TranscodeQueue.Json;
+
+    public static void MapJobEndpoints(this IEndpointRouteBuilder app)
+    {
+        var jobs = app.MapGroup("/api/jobs").RequireAuthorization();
+
+        jobs.MapGet("/estimate", async (HttpContext context, JobPlanner planner, MovieStickDb db, string itemId, string quality, string languages, CancellationToken ct) =>
+        {
+            if (Parse(quality, languages) is not ({ } profile, { } mode)) return InvalidSetting();
+            var device = context.Device();
+            JobPlanner.Plan? plan;
+            try { plan = await planner.ExpandAsync(device.Jellyfin, device.UserId, itemId, ct); }
+            catch (ArgumentException e) { return Results.BadRequest(new ApiError("invalid_request", e.Message)); }
+            if (plan is null) return NotFound();
+
+            var present = await ItemsOnDeviceAsync(db, device.Device.Id, plan.Items.Select(i => i.Id).ToList(), ct);
+            var missing = plan.Items.Where(i => !present.Contains(i.Id)).ToList();
+            return Results.Ok(new Estimate(plan.Items.Count, plan.Items.Count - missing.Count,
+                missing.Sum(i => JobPlanner.Estimate(i, profile, mode))));
+        });
+
+        jobs.MapPost("/", async (CreateJobsRequest body, HttpContext context, JobPlanner planner, MovieStickDb db, TranscodeQueue queue, TimeProvider time, CancellationToken ct) =>
+        {
+            if (Parse(body.Quality, body.Languages) is not ({ } profile, { } mode)) return InvalidSetting();
+            var device = context.Device();
+            JobPlanner.Plan? plan;
+            try { plan = await planner.ExpandAsync(device.Jellyfin, device.UserId, body.ItemId, ct); }
+            catch (ArgumentException e) { return Results.BadRequest(new ApiError("invalid_request", e.Message)); }
+            if (plan is null) return NotFound();
+
+            var present = await ItemsOnDeviceAsync(db, device.Device.Id, plan.Items.Select(i => i.Id).ToList(), ct);
+            var sequence = (await db.Jobs.MaxAsync(j => (long?)j.Sequence, ct) ?? 0) + 1;
+            var now = time.GetUtcNow();
+            var created = new List<Job>();
+            long estimated = 0;
+            foreach (var item in plan.Items.Where(i => !present.Contains(i.Id)))
+            {
+                var estimate = JobPlanner.Estimate(item, profile, mode);
+                var variant = await db.Variants.SingleOrDefaultAsync(v => v.ItemId == item.Id && v.Quality == profile.Key
+                    && v.Languages == mode.Key() && v.ProfileVersion == QualityProfiles.Version, ct);
+                if (variant is null)
+                {
+                    var metadata = ItemMetadata.From(item);
+                    variant = new Variant
+                    {
+                        Id = Guid.NewGuid().ToString("N"),
+                        ItemId = item.Id,
+                        Quality = profile.Key,
+                        Languages = mode.Key(),
+                        ProfileVersion = QualityProfiles.Version,
+                        State = VariantState.Queued,
+                        SourcePath = item.Path!,
+                        Title = metadata.DisplayTitle,
+                        OriginalLanguage = item.OriginalLanguage,
+                        RuntimeSeconds = metadata.RuntimeSeconds,
+                        EstimatedBytes = estimate,
+                        MetadataJson = JsonSerializer.Serialize(metadata, Json),
+                        CreatedAt = now,
+                        LastUsedAt = now,
+                    };
+                    db.Variants.Add(variant);
+                }
+                var job = new Job
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    DeviceId = device.Device.Id,
+                    ItemId = item.Id,
+                    VariantId = variant.Id,
+                    Variant = variant,
+                    SourceItemId = body.ItemId,
+                    CollectionId = plan.CollectionId,
+                    CollectionName = plan.CollectionName,
+                    State = JobState.Active,
+                    Sequence = sequence++,
+                    CreatedAt = now,
+                };
+                db.Jobs.Add(job);
+                created.Add(job);
+                estimated += variant.State == VariantState.Ready ? variant.SizeBytes ?? estimate : estimate;
+            }
+            await db.SaveChangesAsync(ct);
+            queue.Signal();
+            return Results.Ok(new CreateJobsResponse(created.Select(j => ToInfo(j, queue)).ToList(), plan.Items.Count - created.Count, estimated));
+        });
+
+        jobs.MapGet("/", async (HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
+        {
+            var list = await db.Jobs.Include(j => j.Variant)
+                .Where(j => j.DeviceId == context.Device().Device.Id)
+                .OrderBy(j => j.Sequence)
+                .ToListAsync(ct);
+            return Results.Ok(list.Select(j => ToInfo(j, queue)).ToList());
+        });
+
+        jobs.MapDelete("/{id}", async (string id, HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
+        {
+            var job = await db.Jobs.Include(j => j.Variant).ThenInclude(v => v!.Jobs)
+                .SingleOrDefaultAsync(j => j.Id == id && j.DeviceId == context.Device().Device.Id, ct);
+            if (job is null) return NotFound();
+            db.Jobs.Remove(job);
+            // A file nobody waits for any more is not made; a finished one stays in the cache.
+            if (job.Variant is { State: not VariantState.Ready } variant && variant.Jobs.All(j => j.Id == job.Id))
+            {
+                queue.CancelIfRunning(variant.Id);
+                db.Variants.Remove(variant);
+            }
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        jobs.MapPost("/{id}/retry", async (string id, HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
+        {
+            var job = await db.Jobs.Include(j => j.Variant)
+                .SingleOrDefaultAsync(j => j.Id == id && j.DeviceId == context.Device().Device.Id, ct);
+            if (job?.Variant is null) return NotFound();
+            if (job.Variant.State == VariantState.Failed)
+            {
+                job.Variant.State = VariantState.Queued;
+                job.Variant.Error = null;
+                await db.SaveChangesAsync(ct);
+                queue.Signal();
+            }
+            return Results.Ok(ToInfo(job, queue));
+        });
+
+        jobs.MapPost("/{id}/downloaded", async (string id, HttpContext context, MovieStickDb db, TimeProvider time, TranscodeQueue queue, CancellationToken ct) =>
+        {
+            var job = await db.Jobs.Include(j => j.Variant)
+                .SingleOrDefaultAsync(j => j.Id == id && j.DeviceId == context.Device().Device.Id, ct);
+            if (job is null) return NotFound();
+            if (job.State != JobState.Downloaded)
+            {
+                if (job.Variant?.State != VariantState.Ready)
+                    return Results.Conflict(new ApiError("not_ready", "Die Datei ist noch nicht fertig."));
+                job.State = JobState.Downloaded;
+                job.DownloadedAt = job.Variant.LastUsedAt = time.GetUtcNow();
+                await db.SaveChangesAsync(ct);
+            }
+            return Results.Ok(ToInfo(job, queue));
+        });
+
+        // The app deleted titles from the stick: their files may leave the cache, and they can be chosen again.
+        app.MapPost("/api/stick/removed", async (RemovedRequest body, HttpContext context, MovieStickDb db, CancellationToken ct) =>
+        {
+            var removed = await db.Jobs
+                .Where(j => j.DeviceId == context.Device().Device.Id && j.State == JobState.Downloaded && body.ItemIds.Contains(j.ItemId))
+                .ExecuteDeleteAsync(ct);
+            return Results.Ok(new { removed });
+        }).RequireAuthorization();
+
+        var variants = app.MapGroup("/api/variants").RequireAuthorization();
+
+        variants.MapGet("/{id}/file", async (string id, HttpContext context, MovieStickDb db, TimeProvider time, CancellationToken ct) =>
+        {
+            var variant = await VariantOfDeviceAsync(db, context, id, ct);
+            if (variant is not { State: VariantState.Ready, FilePath: { } path } || !File.Exists(path)) return NotFound();
+            await db.Variants.Where(v => v.Id == id).ExecuteUpdateAsync(v => v.SetProperty(x => x.LastUsedAt, time.GetUtcNow()), ct);
+            // Range requests let the app resume an interrupted download (spec 3.2).
+            return Results.File(path, "video/x-matroska", enableRangeProcessing: true);
+        });
+
+        variants.MapGet("/{id}/item", async (string id, HttpContext context, MovieStickDb db, CancellationToken ct) =>
+        {
+            var variant = await VariantOfDeviceAsync(db, context, id, ct);
+            if (variant is not { State: VariantState.Ready }) return NotFound();
+            var collections = await db.Jobs
+                .Where(j => j.DeviceId == context.Device().Device.Id && j.VariantId == id && j.CollectionId != null)
+                .Select(j => new StickCollection(j.CollectionId!, j.CollectionName ?? ""))
+                .Distinct()
+                .ToListAsync(ct);
+            return Results.Ok(new StickItem(
+                1,
+                JsonSerializer.Deserialize<ItemMetadata>(variant.MetadataJson, Json)!,
+                collections,
+                variant.Quality,
+                variant.Languages,
+                variant.ProfileVersion,
+                variant.SizeBytes ?? 0,
+                variant.Sha256 ?? "",
+                JsonSerializer.Deserialize<FileTracks>(variant.TracksJson ?? "{}", Json) ?? new FileTracks([], []),
+                variant.ReadyAt ?? variant.CreatedAt));
+        });
+    }
+
+    public sealed record RemovedRequest(List<string> ItemIds);
+
+    /// <summary>A device gets a file only if it has a job for it.</summary>
+    private static Task<Variant?> VariantOfDeviceAsync(MovieStickDb db, HttpContext context, string id, CancellationToken ct) =>
+        db.Variants.SingleOrDefaultAsync(v => v.Id == id && v.Jobs.Any(j => j.DeviceId == context.Device().Device.Id), ct);
+
+    /// <summary>Items the device already has or waits for (any quality): chosen again, they are skipped.</summary>
+    private static async Task<HashSet<string>> ItemsOnDeviceAsync(MovieStickDb db, string deviceId, List<string> itemIds, CancellationToken ct) =>
+        (await db.Jobs.Where(j => j.DeviceId == deviceId && itemIds.Contains(j.ItemId)).Select(j => j.ItemId).ToListAsync(ct)).ToHashSet();
+
+    private static (QualityProfile?, LanguageMode?) Parse(string? quality, string? languages) =>
+        (QualityProfiles.Find(quality), LanguageModes.Parse(languages));
+
+    internal static JobInfo ToInfo(Job job, TranscodeQueue queue)
+    {
+        var variant = job.Variant;
+        var metadata = variant is null ? null : JsonSerializer.Deserialize<ItemMetadata>(variant.MetadataJson, Json);
+        var state = job.State == JobState.Downloaded ? "downloaded" : variant?.State switch
+        {
+            VariantState.Queued => "queued",
+            VariantState.Transcoding => "transcoding",
+            VariantState.Ready => "ready",
+            _ => "failed",
+        };
+        double? progress = state switch
+        {
+            "transcoding" => queue.ProgressOf(variant!.Id) ?? 0,
+            "ready" or "downloaded" => 1,
+            _ => null,
+        };
+        return new JobInfo(
+            job.Id, job.ItemId, job.SourceItemId,
+            metadata?.Type ?? "movie", metadata?.Name ?? "", metadata?.SeriesName, metadata?.SeasonNumber, metadata?.EpisodeNumber,
+            state, progress,
+            variant?.SizeBytes ?? variant?.EstimatedBytes ?? 0, variant?.SizeBytes is null,
+            variant?.Id, variant?.Quality ?? "", variant?.Languages ?? "", variant?.Error, job.CreatedAt);
+    }
+
+    private static IResult InvalidSetting() =>
+        Results.BadRequest(new ApiError("invalid_request", "Qualität oder Sprachen sind ungültig."));
+
+    private static IResult NotFound() => Results.NotFound(new ApiError("not_found", "Nicht gefunden."));
+}

@@ -23,6 +23,9 @@ public sealed class MovieStickOptions
     {
         /// <summary>Transcoded files and images; can be thrown away (/cache in the image).</summary>
         public string Path { get; set; } = "/cache";
+
+        /// <summary>Limit for the transcoded files (spec 4.3).</summary>
+        public double MaxGigabytes { get; set; } = 500;
     }
 
     public sealed class TranscodeOptions

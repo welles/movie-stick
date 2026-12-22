@@ -20,6 +20,8 @@ public sealed class JellyfinClient(HttpClient http)
 
     private const string ListFields = "ProductionYear,OriginalTitle,DateCreated,PremiereDate,ChildCount,RecursiveItemCount";
     private const string DetailFields = ListFields + ",Overview,Genres,OriginalLanguage";
+    /// <summary>Details plus what transcoding needs: the file and its tracks.</summary>
+    private const string MediaFields = DetailFields + ",Path,MediaStreams";
 
     // ---- Login ----
 
@@ -109,6 +111,17 @@ public sealed class JellyfinClient(HttpClient http)
 
     public Task<ItemsResult> GetEpisodesAsync(JellyfinDevice device, string userId, string seriesId, CancellationToken ct) =>
         GetAsync<ItemsResult>(device, $"Shows/{seriesId}/Episodes?userId={userId}&EnableUserData=true&IsMissing=false", ct);
+
+    /// <summary>The episodes of a season with file and tracks, in order.</summary>
+    public Task<ItemsResult> GetSeasonEpisodesWithMediaAsync(JellyfinDevice device, string userId, string seriesId, string seasonId, CancellationToken ct) =>
+        GetAsync<ItemsResult>(device, $"Shows/{seriesId}/Episodes?userId={userId}&seasonId={seasonId}&IsMissing=false&Fields={MediaFields}", ct);
+
+    /// <summary>Items with file and tracks: one by id, or the children of a collection in release order.</summary>
+    public async Task<BaseItem?> GetItemWithMediaAsync(JellyfinDevice device, string userId, string itemId, CancellationToken ct) =>
+        (await GetAsync<ItemsResult>(device, $"Items?userId={userId}&Ids={itemId}&Fields={MediaFields}", ct)).Items.FirstOrDefault();
+
+    public Task<ItemsResult> GetChildrenWithMediaAsync(JellyfinDevice device, string userId, string parentId, CancellationToken ct) =>
+        GetAsync<ItemsResult>(device, $"Items?userId={userId}&ParentId={parentId}&SortBy=PremiereDate,ProductionYear,SortName&Fields={MediaFields}", ct);
 
     /// <summary>An image as JPEG, scaled by Jellyfin; null if the item has no such image.</summary>
     public async Task<byte[]?> GetImageAsync(JellyfinDevice device, string itemId, string imageType, int maxWidth, string? tag, CancellationToken ct)

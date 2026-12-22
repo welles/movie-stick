@@ -95,9 +95,12 @@ public sealed class FakeJellyfin : HttpMessageHandler
                 Item(Season2Id, "Staffel 2", "Season", extra: new() { ["IndexNumber"] = 2, ["SeriesId"] = SeriesId }),
             ]));
         if (path == $"Shows/{SeriesId}/Episodes")
-            return Json(Result([
-                Episode("e1", Season1Id, 1, 1500), Episode("e2", Season1Id, 2, 1600), Episode("e3", Season2Id, 1, 1400),
-            ]));
+        {
+            List<JsonObject> episodes = [Episode("e1", Season1Id, 1, 1500), Episode("e2", Season1Id, 2, 1600), Episode("e3", Season2Id, 1, 1400)];
+            return Json(Result(episodes
+                .Where(e => query["seasonId"] is not { } season || e["SeasonId"]!.GetValue<string>() == season)
+                .Select(WithMedia)));
+        }
         if (path.StartsWith("Items/") && path.Contains("/Images/"))
         {
             ImageRequests++;
@@ -127,17 +130,37 @@ public sealed class FakeJellyfin : HttpMessageHandler
         return Uri.UnescapeDataString(auth[start..auth.IndexOf('"', start)]);
     }
 
-    private static List<JsonObject> AllItems() =>
+    /// <summary>The file every movie and episode points to (a generated test movie); unset: no Path.</summary>
+    public string? MediaPath { get; set; }
+    /// <summary>An item whose file does not exist.</summary>
+    public string? BrokenItemId { get; set; }
+
+    private JsonObject WithMedia(JsonObject item)
+    {
+        if (MediaPath is null) return item;
+        item["Path"] = item["Id"]!.GetValue<string>() == BrokenItemId ? "/nonexistent/movie.mkv" : MediaPath;
+        item["RunTimeTicks"] ??= 4 * TimeSpan.TicksPerSecond;
+        item["MediaStreams"] = new JsonArray(
+            new JsonObject { ["Index"] = 0, ["Type"] = "Video", ["Codec"] = "h264" },
+            new JsonObject { ["Index"] = 1, ["Type"] = "Audio", ["Codec"] = "aac", ["Language"] = "ger", ["Title"] = "Deutsch 5.1", ["Channels"] = 6 },
+            new JsonObject { ["Index"] = 2, ["Type"] = "Audio", ["Codec"] = "aac", ["Language"] = "ger", ["Title"] = "Deutsch [Audio Description]", ["Channels"] = 2 },
+            new JsonObject { ["Index"] = 3, ["Type"] = "Audio", ["Codec"] = "aac", ["Language"] = "eng", ["Title"] = "English", ["IsDefault"] = true, ["Channels"] = 2 });
+        return item;
+    }
+
+    private List<JsonObject> AllItems() =>
     [
-        Item(MovieId, "Das Boot", "Movie", extra: new()
+        WithMedia(Item(MovieId, "Das Boot", "Movie", extra: new()
         {
             ["OriginalTitle"] = "Das Boot", ["ProductionYear"] = 1981, ["RunTimeTicks"] = 89_640_000_000L,
             ["Overview"] = "U-96 auf Feindfahrt.", ["OriginalLanguage"] = "de", ["Genres"] = new JsonArray("Krieg", "Drama"),
             ["ImageTags"] = new JsonObject { ["Primary"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
             ["BackdropImageTags"] = new JsonArray("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
             ["UserData"] = new JsonObject { ["Played"] = false, ["PlaybackPositionTicks"] = 600_000_000L },
-        }),
-        Item(SecondMovieId, "Heimat", "Movie", extra: new() { ["ProductionYear"] = 1984 }),
+        })),
+        WithMedia(Item(SecondMovieId, "Heimat", "Movie", extra: new() { ["ProductionYear"] = 1984 })),
+        Item(Season1Id, "Staffel 1", "Season", extra: new() { ["IndexNumber"] = 1, ["SeriesId"] = SeriesId }),
+        Item(Season2Id, "Staffel 2", "Season", extra: new() { ["IndexNumber"] = 2, ["SeriesId"] = SeriesId }),
         Item(SeriesId, "Babylon Berlin", "Series", extra: new() { ["ChildCount"] = 2, ["RecursiveItemCount"] = 3 }),
         Item(CollectionId, "Boot Filmreihe", "BoxSet", extra: new() { ["ChildCount"] = 2 }),
     ];
@@ -154,6 +177,7 @@ public sealed class FakeJellyfin : HttpMessageHandler
         Item(id.PadLeft(32, '0'), $"Folge {number}", "Episode", new()
         {
             ["SeasonId"] = seasonId, ["IndexNumber"] = number, ["RunTimeTicks"] = seconds * TimeSpan.TicksPerSecond,
+            ["SeriesId"] = SeriesId, ["SeriesName"] = "Babylon Berlin", ["ParentIndexNumber"] = seasonId == Season1Id ? 1 : 2,
         });
 
     private static JsonObject Result(IEnumerable<JsonObject> items)
