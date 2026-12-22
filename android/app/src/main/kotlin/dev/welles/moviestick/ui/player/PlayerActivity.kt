@@ -14,6 +14,8 @@ import androidx.lifecycle.lifecycleScope
 import dev.welles.moviestick.MovieStickApp
 import dev.welles.moviestick.data.stick.StickState
 import dev.welles.moviestick.ui.MovieStickTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** The player (spec 6.2, 6.4): full screen, landscape, the screen stays on. */
 class PlayerActivity : ComponentActivity() {
@@ -24,22 +26,33 @@ class PlayerActivity : ComponentActivity() {
         val container = (application as MovieStickApp).container
         // Restarted by the system (rare: size changes do not restart it): the title that played last.
         val itemId = savedInstanceState?.getString(EXTRA_ITEM) ?: intent.getStringExtra(EXTRA_ITEM)
-        val title = (container.stick.state.value as? StickState.Ready)?.content?.titles?.firstOrNull { it.id == itemId }
-        if (title == null) {
-            Toast.makeText(this, "Der Titel ist nicht auf dem Stick.", Toast.LENGTH_LONG).show()
-            finish()
-            return
-        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        val playback = Playback(this, container, lifecycleScope).also { playback = it }
-        playback.start(title, fromStart = savedInstanceState == null && intent.getBooleanExtra(EXTRA_FROM_START, false))
-        setContent {
-            MovieStickTheme { PlayerScreen(playback, onClose = ::finish) }
+        val fromStart = savedInstanceState == null && intent.getBooleanExtra(EXTRA_FROM_START, false)
+        lifecycleScope.launch {
+            // After the system restarted the app, the stick is still being read: wait for it, not for the cache.
+            val state = container.stick.state.first { state ->
+                when (state) {
+                    StickState.Reading -> false
+                    is StickState.Ready -> !state.refreshing || state.content.titles.any { it.id == itemId }
+                    else -> true
+                }
+            }
+            val title = (state as? StickState.Ready)?.content?.titles?.firstOrNull { it.id == itemId }
+            if (title == null) {
+                Toast.makeText(this@PlayerActivity, "Der Titel ist nicht auf dem Stick.", Toast.LENGTH_LONG).show()
+                finish()
+                return@launch
+            }
+            val playback = Playback(this@PlayerActivity, container, lifecycleScope).also { playback = it }
+            playback.start(title, fromStart)
+            setContent {
+                MovieStickTheme { PlayerScreen(playback, onClose = ::finish) }
+            }
         }
     }
 

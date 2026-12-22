@@ -75,13 +75,20 @@ class AppContainer(context: Context) {
 
     init {
         scope.launch {
+            var retry: kotlinx.coroutines.Job? = null
             for (request in progressRequests) {
+                retry?.cancel()
                 val userId = session.account.value?.userId ?: continue
                 if (home.place.value != Place.Home) continue
                 // The place may be stale: the token only goes to this server.
-                if (!api.isReachable()) continue
                 val ids = (stick.state.value as? StickState.Ready)?.content?.titles?.map { it.id }.orEmpty()
-                progress.sync(userId, ids)
+                if (!api.isReachable() || !progress.sync(userId, ids)) {
+                    // Still at home (the server was busy, a timeout): again later, not only on the next trigger.
+                    retry = scope.launch {
+                        kotlinx.coroutines.delay(PROGRESS_RETRY_MILLIS)
+                        progressRequests.trySend(Unit)
+                    }
+                }
             }
         }
     }
@@ -89,6 +96,10 @@ class AppContainer(context: Context) {
     /** Syncs the progress if the app is at home (after playback, on coming home, new titles on the stick). */
     fun syncProgress() {
         progressRequests.trySend(Unit)
+    }
+
+    private companion object {
+        const val PROGRESS_RETRY_MILLIS = 2 * 60_000L
     }
 
     /** A logout still telling the old server; a new login waits for it, so the server does not delete the new one. */

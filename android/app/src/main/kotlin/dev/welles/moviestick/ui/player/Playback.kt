@@ -77,7 +77,8 @@ class Playback(context: Context, private val container: AppContainer, private va
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                if (!playing) save()
+                // Not while buffering after a seek: a slider dragged past 90 % on the way back is no "watched".
+                if (!playing && player.playbackState != Player.STATE_BUFFERING) save()
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -130,16 +131,20 @@ class Playback(context: Context, private val container: AppContainer, private va
 
     fun togglePlay() {
         if (message != null) return
+        cancelCountdown()
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         if (player.isPlaying) player.pause() else player.play()
     }
 
     fun seekBy(seconds: Int) {
+        // Watching the end again: the next episode does not cut it off.
+        cancelCountdown()
         if (seconds < 0) player.seekBack() else player.seekForward()
         updateTimes()
     }
 
     fun seekTo(millis: Long) {
+        cancelCountdown()
         player.seekTo(millis)
         updateTimes()
     }
