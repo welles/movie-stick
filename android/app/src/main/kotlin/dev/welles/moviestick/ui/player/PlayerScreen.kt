@@ -89,7 +89,7 @@ fun PlayerScreen(playback: Playback, onClose: () -> Unit) {
 
     // The screen stays on while a title plays or the next one is about to; paused it may go off (battery away).
     val view = androidx.compose.ui.platform.LocalView.current
-    val awake = playback.isPlaying || playback.countdown != null
+    val awake = playback.wantsToPlay || playback.countdown != null
     androidx.compose.runtime.DisposableEffect(awake) {
         view.keepScreenOn = awake
         onDispose { view.keepScreenOn = false }
@@ -176,7 +176,7 @@ private fun Gestures(onTap: () -> Unit, onDoubleTap: (forward: Boolean) -> Unit,
                         val window = activity?.window
                         // Without its own setting yet the window follows the system: start from there.
                         brightness = window?.attributes?.screenBrightness?.takeIf { it >= 0 }
-                            ?: (android.provider.Settings.System.getInt(activity?.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) / 255f)
+                            ?: (android.provider.Settings.System.getInt(activity?.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) / 255f).coerceIn(0.02f, 1f)
                         volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
                     },
                 ) { change, dragAmount ->

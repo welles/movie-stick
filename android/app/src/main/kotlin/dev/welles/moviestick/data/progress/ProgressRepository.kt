@@ -102,12 +102,16 @@ class ProgressRepository(
         }
     }
 
-    /** Before sending: what was watched without a login goes to this account (unless it has its own state for the
-     *  title), and changes made with a clock reset to before 2020 get the time now, once the clock is right again. */
+    /** Before sending: what was watched without a login goes to this account (unless its own state for the title is
+     *  newer), and changes made with a clock reset to before 2020 get the time now, once the clock is right again. */
     private suspend fun prepare(accountId: String) {
         if (accountId.isNotEmpty()) {
             for (row in store.dirty(NO_ACCOUNT)) {
-                if (store.get(accountId, row.itemId) == null) store.put(row.copy(accountId = accountId, revision = 1))
+                val own = store.get(accountId, row.itemId)
+                // The newer state goes on (the server then decides against Jellyfin); an older one is dropped.
+                if (own == null || row.updatedAt > own.updatedAt) {
+                    store.put(row.copy(accountId = accountId, dirty = true, revision = (own?.revision ?: 0) + 1))
+                }
                 store.delete(NO_ACCOUNT, row.itemId)
             }
         }
