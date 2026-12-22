@@ -178,6 +178,10 @@ public sealed class TranscodeQueue(IServiceScopeFactory scopes, TimeProvider tim
             // after ffmpeg ran.
             logger.LogInformation("Stopped transcoding {Title}", variant?.Title ?? variantId);
             if (File.Exists(output)) File.Delete(output);
+            // If the row is still there (the cancel was not followed by a delete), it waits again instead of
+            // looking busy forever.
+            await db.Variants.Where(v => v.Id == variantId && v.State == VariantState.Transcoding)
+                .ExecuteUpdateAsync(v => v.SetProperty(x => x.State, VariantState.Queued), CancellationToken.None);
         }
         catch (Exception e)
         {

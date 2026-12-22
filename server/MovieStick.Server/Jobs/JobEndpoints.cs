@@ -12,9 +12,10 @@ internal static class JobEndpoints
 {
     private static readonly JsonSerializerOptions Json = TranscodeQueue.Json;
 
-    /// <summary>Choosing is check-then-insert (skip what the device has, reuse a shared file): one at a time, so two
-    /// devices choosing the same new film, or a double tap, cannot collide.</summary>
-    private static readonly SemaphoreSlim CreateLock = new(1, 1);
+    /// <summary>Choosing and cancelling are check-then-change (skip what the device has, reuse a shared file, drop a
+    /// file nobody waits for): one at a time, so a double tap, two devices choosing the same new film, or a cancel
+    /// while another device chooses that film cannot collide.</summary>
+    private static readonly SemaphoreSlim ChangeLock = new(1, 1);
 
     public static void MapJobEndpoints(this IEndpointRouteBuilder app)
     {
@@ -41,14 +42,14 @@ internal static class JobEndpoints
             if (!JellyfinIds.IsValid(body.ItemId)) return NotFound();
             if (Parse(body.Quality, body.Languages) is not ({ } profile, { } mode)) return InvalidSetting();
             var device = context.Device();
-            await CreateLock.WaitAsync(ct);
+            await ChangeLock.WaitAsync(ct);
             try
             {
                 return await CreateJobsAsync(body, profile, mode, device, planner, db, queue, time, ct);
             }
             finally
             {
-                CreateLock.Release();
+                ChangeLock.Release();
             }
         });
 
@@ -63,18 +64,29 @@ internal static class JobEndpoints
 
         jobs.MapDelete("/{id}", async (string id, HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
         {
-            var job = await db.Jobs.Include(j => j.Variant).ThenInclude(v => v!.Jobs)
-                .SingleOrDefaultAsync(j => j.Id == id && j.DeviceId == context.Device().Device.Id, ct);
-            if (job is null) return NotFound();
-            db.Jobs.Remove(job);
-            // A file nobody waits for any more is not made; a finished one stays in the cache.
-            if (job.Variant is { State: not VariantState.Ready } variant && variant.Jobs.All(j => j.Id == job.Id))
+            await ChangeLock.WaitAsync(ct);
+            try
             {
-                queue.CancelIfRunning(variant.Id);
-                db.Variants.Remove(variant);
+                var job = await db.Jobs.SingleOrDefaultAsync(j => j.Id == id && j.DeviceId == context.Device().Device.Id, ct);
+                if (job is null) return NotFound();
+                db.Jobs.Remove(job);
+                await db.SaveChangesAsync(ct);
+
+                // A file nobody waits for any more is not made; a finished one stays in the cache. Decided in the
+                // database (the worker may finish it meanwhile), and ffmpeg is stopped only once that is saved.
+                if (job.VariantId is { } variantId)
+                {
+                    var dropped = await db.Variants
+                        .Where(v => v.Id == variantId && v.State != VariantState.Ready && !v.Jobs.Any())
+                        .ExecuteDeleteAsync(CancellationToken.None);
+                    if (dropped > 0) queue.CancelIfRunning(variantId);
+                }
+                return Results.NoContent();
             }
-            await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            finally
+            {
+                ChangeLock.Release();
+            }
         });
 
         jobs.MapPost("/{id}/retry", async (string id, HttpContext context, MovieStickDb db, TranscodeQueue queue, CancellationToken ct) =>
@@ -179,8 +191,23 @@ internal static class JobEndpoints
             var estimate = JobPlanner.Estimate(item, profile, mode);
             var variant = await db.Variants.SingleOrDefaultAsync(v => v.ItemId == item.Id && v.Quality == profile.Key
                 && v.Languages == mode.Key() && v.ProfileVersion == QualityProfiles.Version, ct);
-            if (variant is not null && CacheCleaner.RepairIfFileMissing(variant))
-                estimate = variant.EstimatedBytes;
+            if (variant is not null)
+            {
+                CacheCleaner.RepairIfFileMissing(variant);
+                if (variant.State is VariantState.Queued or VariantState.Failed)
+                {
+                    // To be made (again): from the item as Jellyfin has it now (the file may have been replaced).
+                    var fresh = ItemMetadata.From(item);
+                    variant.SourcePath = item.Path!;
+                    variant.Title = fresh.DisplayTitle;
+                    variant.OriginalLanguage = item.OriginalLanguage;
+                    variant.RuntimeSeconds = fresh.RuntimeSeconds;
+                    variant.EstimatedBytes = estimate;
+                    variant.MetadataJson = JsonSerializer.Serialize(fresh, Json);
+                    variant.State = VariantState.Queued;
+                    variant.Error = null;
+                }
+            }
             if (variant is null)
             {
                 var metadata = ItemMetadata.From(item);

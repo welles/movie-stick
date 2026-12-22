@@ -263,6 +263,28 @@ public class JobTests
     }
 
     [Fact]
+    public async Task FileToBeMadeAgainUsesTheItemAsJellyfinHasItNow()
+    {
+        using var app = await AppAsync(cacheGigabytes: 0.000_001);
+        var client = await app.LoggedInClientAsync();
+        await ChooseAsync(client, FakeJellyfin.MovieId);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        await client.PostAsync($"/api/jobs/{(await JobsAsync(client)).Single()!["id"]}/downloaded", null);
+        await ChooseAsync(client, FakeJellyfin.SecondMovieId); // evicts the first file
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        await client.PostAsJsonAsync("/api/stick/removed", new { itemIds = new[] { FakeJellyfin.MovieId } });
+
+        // Meanwhile the file was replaced in Jellyfin (here: a path that does not exist).
+        app.Jellyfin.BrokenItemId = FakeJellyfin.MovieId;
+        await ChooseAsync(client, FakeJellyfin.MovieId);
+        await app.Queue.WaitUntilIdleAsync(Wait);
+        using var scope = app.Services.CreateScope();
+        var variant = scope.ServiceProvider.GetRequiredService<MovieStickDb>().Variants.Single(v => v.ItemId == FakeJellyfin.MovieId);
+        Assert.Equal("/nonexistent/movie.mkv", variant.SourcePath);
+        Assert.Equal(VariantState.Failed, variant.State);
+    }
+
+    [Fact]
     public void QueueTakesTurnsBetweenDevices()
     {
         var waiting = new List<(string, string, long)>
