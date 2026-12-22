@@ -61,6 +61,19 @@ class ServerApi(private val http: HttpClient, private val connection: ServerConn
         call<Unit> { http.post(url("/api/auth/logout")) { common() } }
     }
 
+    /** Ends a login at the given server with its token (after the app has already forgotten it); best effort, short. */
+    suspend fun logoutAt(baseUrl: String, token: String) {
+        try {
+            http.post(baseUrl.trimEnd('/') + "/api/auth/logout") {
+                header("X-App-Version", connection.appVersion)
+                bearerAuth(token)
+                timeout { requestTimeoutMillis = 5_000; connectTimeoutMillis = 3_000 }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+        }
+    }
+
     private fun url(path: String) = connection.baseUrl.trimEnd('/') + path
 
     private fun HttpRequestBuilder.common() {

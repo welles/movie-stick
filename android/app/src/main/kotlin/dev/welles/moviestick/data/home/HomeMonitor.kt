@@ -56,6 +56,8 @@ class HomeMonitor(
     /** Foreground: watch the network and check every minute. */
     fun start(context: Context) {
         if (ticker != null) return
+        // Back in the foreground the device may be somewhere else: unknown until the first check.
+        _place.value = Place.Unknown
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = check()

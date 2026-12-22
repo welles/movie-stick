@@ -60,6 +60,7 @@ fun StickScreen(app: AppViewModel, modifier: Modifier = Modifier) {
         StickState.NotChosen -> ChooseStick(app, modifier)
         StickState.Missing -> Message(modifier, "Stick einstecken")
         StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
+        StickState.Unreadable -> Message(modifier, "Der Stick lässt sich nicht lesen")
         is StickState.Ready -> StickContentScreen(stick, modifier)
     }
 }

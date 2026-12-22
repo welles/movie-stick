@@ -67,6 +67,7 @@ fun SettingsScreen(app: AppViewModel, modifier: Modifier = Modifier) {
                     StickState.NotChosen -> "Kein Stick ausgewählt"
                     StickState.Missing -> "Stick nicht eingesteckt"
                     StickState.NotWritable -> "Stick schreibgeschützt oder voll"
+                    StickState.Unreadable -> "Stick lässt sich nicht lesen"
                     is StickState.Ready -> "${s.content.titles.size} Titel" +
                         (s.freeBytes?.let { " · ${gigabytes(it)} GB frei" } ?: "")
                 },

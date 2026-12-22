@@ -38,6 +38,7 @@ fun AppShell() {
     val app = containerViewModel { AppViewModel(it) }
     val place by app.place.collectAsStateWithLifecycle()
     val account by app.account.collectAsStateWithLifecycle()
+    val login = containerViewModel { LoginViewModel(it) }
     var tab by rememberSaveable { mutableStateOf(Tab.Stick) }
 
     // Also when the app gets home: started away, the check could not reach the server.
@@ -48,7 +49,11 @@ fun AppShell() {
             Tab.entries.forEach { entry ->
                 item(
                     selected = tab == entry,
-                    onClick = { tab = entry },
+                    onClick = {
+                        // Another tab leaves a Quick Connect wait on purpose.
+                        if (entry != tab) login.cancelQuickConnect()
+                        tab = entry
+                    },
                     icon = {
                         Icon(
                             when (entry) {

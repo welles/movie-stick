@@ -11,13 +11,17 @@ import dev.welles.moviestick.data.stick.StickState
 @Composable
 fun AddScreen(app: AppViewModel, place: Place, loggedIn: Boolean, modifier: Modifier = Modifier) {
     val stick by app.stick.collectAsStateWithLifecycle()
+    val login by containerViewModel { LoginViewModel(it) }.state.collectAsStateWithLifecycle()
     when {
+        // A Quick Connect wait stays on screen also if one home check fails meanwhile.
+        !loggedIn && login is LoginViewModel.State.QuickConnect -> LoginScreen(modifier)
         place == Place.Away -> Message(modifier, "Nur zu Hause")
         place == Place.Unknown -> Message(modifier, "")
         !loggedIn -> LoginScreen(modifier)
         stick == StickState.NotChosen -> ChooseStick(app, modifier)
         stick == StickState.Missing -> Message(modifier, "Stick einstecken")
         stick == StickState.NotWritable -> Message(modifier, "Der Stick ist schreibgeschützt oder voll")
+        stick == StickState.Unreadable -> Message(modifier, "Der Stick lässt sich nicht lesen")
         else -> Message(modifier, "Die Auswahl kommt mit dem nächsten Update.")
     }
 }

@@ -30,6 +30,9 @@ sealed interface StickState {
     /** The stick is there but cannot be set up (write-protected or full, or its stick.json cannot be read). */
     data object NotWritable : StickState
 
+    /** The stick is there but cannot be read (and nothing read earlier is known to show instead). */
+    data object Unreadable : StickState
+
     data class Ready(
         val content: StickContent,
         val freeBytes: Long?,
@@ -58,6 +61,11 @@ class StickRepository(
     /** The folder the current [StickState.Ready] was read from. */
     @Volatile
     private var readyTree: Uri? = null
+
+    /** Whether the shown content was really read (before, or from the cache), not the empty placeholder of a
+     *  first scan: only then it may stand in for a scan that failed. */
+    @Volatile
+    private var shownIsReal = false
 
     private val volumeCallback = object : StorageManager.StorageVolumeCallback() {
         override fun onStateChanged(volume: StorageVolume) = refresh()
@@ -119,11 +127,12 @@ class StickRepository(
         } catch (e: Exception) {
             android.util.Log.w("StickRepository", "Reading the stick failed", e)
             // The last content only if it is of this stick (not of the one before "Stick wechseln").
-            val ready = (_state.value as? StickState.Ready)?.takeIf { readyTree != null && readyTree == treeUri }
+            val ready = (_state.value as? StickState.Ready)?.takeIf { readyTree != null && readyTree == treeUri && shownIsReal }
             val present = SafStickNode.root(resolver, treeUri ?: Uri.EMPTY) != null
             _state.value = when {
                 ready != null && present -> ready.copy(refreshing = false)
                 present && (e is StickNotWritableException || e is StickUnreadableException) -> StickState.NotWritable
+                present -> StickState.Unreadable
                 else -> StickState.Missing
             }
         }
@@ -140,12 +149,14 @@ class StickRepository(
             val cached = dao.get(stickId)?.let { runCatching { json.decodeFromString<StickContent>(it.contentJson) }.getOrNull() }
             val current = (_state.value as? StickState.Ready)?.content?.takeIf { it.stickId == stickId }
             readyTree = tree
+            shownIsReal = current != null || cached != null
             _state.value = StickState.Ready(current ?: cached ?: StickContent(stickId), free, capacity, refreshing = true)
 
             val content = StickIndexer.index(root, stickId)
             // Still there after reading: a stick pulled out mid-scan must not leave a truncated index.
             if (SafStickNode.root(resolver, tree) == null) throw java.io.IOException("The stick went away while it was read")
             dao.put(StickIndexEntity(stickId, json.encodeToString(StickContent.serializer(), content), System.currentTimeMillis()))
+            shownIsReal = true
             _state.value = StickState.Ready(content, free, capacity, refreshing = false)
         }
     }
