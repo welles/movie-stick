@@ -19,7 +19,6 @@ class MovieStickApp : Application() {
             override fun onStart(owner: LifecycleOwner) {
                 container.home.start(this@MovieStickApp)
                 container.stick.refresh()
-                if (container.home.place.value == dev.welles.moviestick.data.home.Place.Home) container.updater.checkIfDue()
             }
 
             override fun onStop(owner: LifecycleOwner) = container.home.stop(this@MovieStickApp)

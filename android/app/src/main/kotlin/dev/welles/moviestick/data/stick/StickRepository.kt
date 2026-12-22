@@ -201,11 +201,12 @@ class StickRepository(
             } ?: return@withContext 0
             val (root, writer) = opened
             lastRead = 0
-            val deleted = try {
-                StickEraser.delete(root, writer, titles, ready.content.titles.map { it.id }.toSet() - ids)
+            val deleted = mutableSetOf<String>()
+            try {
+                StickEraser.delete(root, writer, titles, ready.content.titles.map { it.id }.toSet() - ids, deleted)
             } catch (e: Exception) {
+                // Those deleted before the error still count.
                 android.util.Log.w("StickRepository", "Deleting failed", e)
-                emptySet()
             }
             scanSafely()
             deleted.size

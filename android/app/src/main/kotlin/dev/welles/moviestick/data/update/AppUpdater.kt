@@ -161,7 +161,11 @@ class AppUpdater(
         if (!enabled) return
         if (_state.value is UpdateState.Installing) return resumeInstallation()
         val release = _state.value.release ?: return
-        if (transferring()) return
+        if (transferring()) {
+            // Back from the permission screen with a transfer running: offered again, "Nach der Übertragung".
+            if (_state.value is UpdateState.NeedsPermission) _state.value = UpdateState.Available(release)
+            return
+        }
         downloadedApk(release)?.let { return installDownloaded(release, it) }
         // A running automatic check must not swallow the tap.
         if (job?.isActive == true) { if (jobIsCheck) job?.cancel() else return }

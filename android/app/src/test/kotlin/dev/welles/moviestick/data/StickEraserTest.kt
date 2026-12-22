@@ -112,4 +112,30 @@ class StickEraserTest {
         assertNotNull(root.at("Filme/Das Boot (1981)/item.json"))
         assertNotNull(root.at("Sammlungen/Boot"))
     }
+
+    @Test
+    fun `a collection stays while one of its movies could not be deleted`() {
+        val root = stick()
+        val content = StickIndexer.index(root, "s1")
+        val writer = object : dev.welles.moviestick.data.stick.StickWriter by MemoryWriter(root = root) {
+            override fun delete(node: dev.welles.moviestick.data.stick.StickNode): Boolean =
+                if (node.name == "Das Boot (1981).mkv") false else MemoryWriter(root = root).delete(node)
+        }
+        val deleted = StickEraser.delete(root, writer, content.titles.filter { it.id == "m1" || it.id == "m2" }, setOf("e1", "e2", "e3"))
+        assertEquals(setOf("m2"), deleted)
+        assertNotNull(root.at("Sammlungen/U-Boote/collection.json"))
+    }
+
+    @Test
+    fun `titles deleted before an error are still reported`() {
+        val root = stick()
+        val content = StickIndexer.index(root, "s1")
+        val writer = object : dev.welles.moviestick.data.stick.StickWriter by MemoryWriter(root = root) {
+            override fun delete(node: dev.welles.moviestick.data.stick.StickNode): Boolean =
+                if (node.name.startsWith("S01E02")) throw java.io.IOException("gone") else MemoryWriter(root = root).delete(node)
+        }
+        val deleted = mutableSetOf<String>()
+        runCatching { StickEraser.delete(root, writer, content.titles.filter { it.id == "m1" || it.id == "e2" }, emptySet(), deleted) }
+        assertEquals(setOf("m1"), deleted)
+    }
 }
