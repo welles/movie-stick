@@ -1,18 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Three fanned posters, the front one with a play sign, and a small USB-C plug: films that go on the stick. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Stick body with a play triangle -->
+    <group android:rotation="-12" android:pivotX="45" android:pivotY="52">
+        <path android:pathData="M35,31h20a5,5 0,0 1,5 5v32a5,5 0,0 1,-5 5h-20a5,5 0,0 1,-5 -5v-32a5,5 0,0 1,5 -5z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="45" android:startY="31" android:endX="45" android:endY="73">
+                    <item android:offset="0" android:color="#FFB8822C" />
+                    <item android:offset="1" android:color="#FF8A5F1D" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <group android:rotation="12" android:pivotX="63" android:pivotY="52">
+        <path android:pathData="M53,31h20a5,5 0,0 1,5 5v32a5,5 0,0 1,-5 5h-20a5,5 0,0 1,-5 -5v-32a5,5 0,0 1,5 -5z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="63" android:startY="31" android:endX="63" android:endY="73">
+                    <item android:offset="0" android:color="#FFB8822C" />
+                    <item android:offset="1" android:color="#FF8A5F1D" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <path android:pathData="M44,27h20a6,6 0,0 1,6 6v34a6,6 0,0 1,-6 6h-20a6,6 0,0 1,-6 -6v-34a6,6 0,0 1,6 -6z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="27" android:endX="54" android:endY="73">
+                <item android:offset="0" android:color="#FFF8CF6F" />
+                <item android:offset="1" android:color="#FFD99A2B" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M38,30h32a4,4 0,0 1,4 4v36a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-36a4,4 0,0 1,4 -4z" />
+        android:fillColor="#FF1A1205"
+        android:strokeColor="#FF1A1205"
+        android:strokeWidth="3"
+        android:strokeLineJoin="round"
+        android:pathData="M49,40L49,60L64,50Z" />
     <path
-        android:fillColor="#1E2A4A"
-        android:pathData="M48,42v20l17,-10z" />
-    <!-- USB-C plug -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M46,74h16v6a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2z" />
+        android:fillColor="#FFF2B544"
+        android:pathData="M50.5,75h7a2.5,2.5 0,0 1,2.5 2.5v2a2.5,2.5 0,0 1,-2.5 2.5h-7a2.5,2.5 0,0 1,-2.5 -2.5v-2a2.5,2.5 0,0 1,2.5 -2.5z" />
 </vector>
