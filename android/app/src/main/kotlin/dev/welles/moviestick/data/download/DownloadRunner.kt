@@ -72,8 +72,12 @@ class DownloadRunner(
     /** Jobs that did not fit, with the free bytes then. */
     private val tooBig = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    /** Episodes whose still was looked for in this process (Jellyfin may have none): not asked for again. */
+    /** Episodes (stick and id) the server answered for in this process (Jellyfin may have no still): not asked for
+     *  again. */
     private val stillsTried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** After a server error during the stills: none asked for before this time. */
+    private var stillsPausedUntil = 0L
 
     /** Cancels a job: [cancelAtServer] tells the server; a transfer of it stops, and its part file goes, also when
      *  it is not being transferred now (interrupted earlier). If [cancelAtServer] fails, nothing changes. */
@@ -351,11 +355,16 @@ class DownloadRunner(
 
     private suspend fun addStills(root: StickNode, writer: StickWriter) {
         val content = (stick.state.value as? StickState.Ready)?.content ?: return
-        val missing = content.titles.filter { it.isEpisode && it.posterUri == null && it.id !in stillsTried }
+        if (clock() < stillsPausedUntil) return
+        val key = { id: String -> "${content.stickId}/$id" }
+        val missing = content.titles.filter { it.isEpisode && it.posterUri == null && key(it.id) !in stillsTried }
             .associate { it.metadataUri to it.id }
         if (missing.isEmpty()) return
-        stillsTried += downloader.addStills(missing, root, writer, STILLS_PER_RUN)
-        stick.scan()
+        val result = downloader.addStills(missing, root, writer, STILLS_PER_RUN)
+        stillsTried += result.answered.map(key)
+        if (result.failed) stillsPausedUntil = clock() + STILLS_PAUSE
+        // Read again only when the stick changed: each read is a walk over every json.
+        if (result.wrote) stick.scan()
     }
 
     private fun clean(jobs: List<JobInfo>, ready: StickState.Ready) {
@@ -389,6 +398,7 @@ class DownloadRunner(
         /** How often a run without anything to transfer reads the stick (report, leftovers). */
         const val SCAN_INTERVAL = 10 * 60 * 1000L
         const val STILLS_PER_RUN = 40
+        const val STILLS_PAUSE = 10 * 60 * 1000L
         /** How long after the server last answered a miss counts as a gap. */
         const val GAP_WINDOW = 10 * 60 * 1000L
         /** A write failing with less free than this counts as a full stick. */

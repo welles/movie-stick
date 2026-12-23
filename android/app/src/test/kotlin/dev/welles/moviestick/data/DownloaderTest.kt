@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -134,9 +135,25 @@ class DownloaderTest {
         val title = StickIndexer.index(root, "s").episodes("s9").single()
         assertEquals(null, title.posterUri)
 
-        val tried = downloader.addStills(mapOf(title.metadataUri to title.id), root, MemoryWriter(root = root), limit = 10)
-        assertEquals(setOf("e1"), tried)
+        val result = downloader.addStills(mapOf(title.metadataUri to title.id), root, MemoryWriter(root = root), limit = 10)
+        assertEquals(Downloader.StillsResult(setOf("e1"), wrote = true, failed = false), result)
         assertEquals("poster-e1", root.at("$season/S01E01 - Folge 1.jpg")!!.readText())
+    }
+
+    @Test
+    fun noStillForAnEpisodeDeletedMeanwhile() = runTest {
+        val root = stick()
+        val downloader = Downloader(FakeApi(episode()), device)
+        downloader.download(job(), root, MemoryWriter(root = root))
+        val season = root.at("Serien/Babylon Berlin/Staffel 01")!!
+        MemoryWriter(root = root).delete(season.child("S01E01 - Folge 1.jpg")!!)
+        val title = StickIndexer.index(root, "s").episodes("s9").single()
+        // Deleted after the list of missing stills was made.
+        MemoryWriter(root = root).delete(season.child("S01E01 - Folge 1.mkv")!!)
+
+        val result = downloader.addStills(mapOf(title.metadataUri to title.id), root, MemoryWriter(root = root), limit = 10)
+        assertFalse(result.wrote)
+        assertNull(season.child("S01E01 - Folge 1.jpg"))
     }
 
     @Test

@@ -34,8 +34,6 @@ object DownloadPlan {
     fun next(jobs: List<JobInfo>, skip: Set<String>): JobInfo? = jobs.firstOrNull { it.state == "ready" && it.id !in skip }
 
     /** "Babylon Berlin – S01E02" or the movie's name. */
-    fun title(job: JobInfo): String =
-        if (job.seriesName != null && job.seasonNumber != null && job.episodeNumber != null)
-            "%s – S%02dE%02d".format(java.util.Locale.ROOT, job.seriesName, job.seasonNumber, job.episodeNumber)
-        else job.name
+    /** The same name as in the app (notification and "Aufträge"). */
+    fun title(job: JobInfo): String = dev.welles.moviestick.data.jobs.JobLines.title(job)
 }

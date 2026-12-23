@@ -12,7 +12,7 @@ object StickIndexer {
     const val STICK_FILE = "stick.json"
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val videoExtensions = setOf("mkv", "mp4")
+    val videoExtensions = setOf("mkv", "mp4")
 
     fun index(root: StickNode, stickId: String): StickContent {
         val titles = mutableListOf<StickTitle>()
