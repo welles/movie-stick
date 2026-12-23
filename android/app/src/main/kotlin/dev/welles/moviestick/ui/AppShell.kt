@@ -31,7 +31,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,9 +78,10 @@ fun AppShell() {
     val pending = JobLines.pending(jobs, downloads)
     // The jobs while the app is in the foreground at home and logged in: often while something moves, else seldom
     // (a job chosen on another device of the account shows up).
-    val busy by rememberUpdatedState(pending > 0 || downloads.transfer != null)
+    // A change of pace starts the loop again: a job just chosen moves to the short wait at once.
+    val busy = pending > 0 || downloads.transfer != null
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, place == Place.Home, account?.userId) {
+    LaunchedEffect(lifecycle, place == Place.Home, account?.userId, busy) {
         if (place != Place.Home || account == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {

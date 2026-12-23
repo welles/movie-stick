@@ -81,7 +81,9 @@ class DownloadRunnerTest {
                 n
             }
         }
-        override suspend fun image(itemId: String, maxWidth: Int): ByteArray? = null
+        var stills: (String) -> ByteArray? = { null }
+        val imageCalls = mutableListOf<String>()
+        override suspend fun image(itemId: String, maxWidth: Int): ByteArray? { imageCalls += itemId; return stills(itemId) }
         override suspend fun item(itemId: String) = ItemDetails(itemId, "series", "Serie")
         override suspend fun collection(collectionId: String) = CollectionDetails(ItemDetails(collectionId, "collection", "S"), emptyList())
         var confirmFails = false
@@ -458,5 +460,59 @@ class DownloadRunnerTest {
         stick.state.value = StickState.Ready(dev.welles.moviestick.data.stick.StickContent("stick"), null, null, refreshing = true)
         runner.run()
         assertTrue(api.removed.isEmpty())
+    }
+
+    private fun episodeOnStick(id: String, number: Int) {
+        val season = stick.root.at("Serien/Babylon Berlin/Staffel 01")
+            ?: stick.root.dir("Serien").dir("Babylon Berlin").dir("Staffel 01")
+        season.file("S01E0$number - Folge $number.mkv", length = 10)
+        season.file(
+            "S01E0$number - Folge $number.json",
+            """{"item":{"jellyfinId":"$id","type":"episode","name":"Folge $number","seriesId":"s9","seriesName":"Babylon Berlin","seasonNumber":1,"episodeNumber":$number},"sizeBytes":10,"sha256":"abc"}""",
+        )
+    }
+
+    @Test
+    fun episodesOnTheStickGetTheirStillsOnceTheServerAnswered() = runTest {
+        episodeOnStick("e1", 1)
+        episodeOnStick("e2", 2)
+        api.stills = { id -> if (id == "e1") "still-e1".encodeToByteArray() else null }
+        runner.run()
+        assertEquals("still-e1", stick.root.at("Serien/Babylon Berlin/Staffel 01/S01E01 - Folge 1.jpg")!!.readText())
+        assertNull(stick.root.at("Serien/Babylon Berlin/Staffel 01/S01E02 - Folge 2.jpg"))
+        assertNotNull((stick.state.value as StickState.Ready).content.episodes("s9").first { it.id == "e1" }.posterUri)
+
+        // e2 has none in Jellyfin: not asked again in this process.
+        api.imageCalls.clear()
+        now += 11.minutes.inWholeMilliseconds
+        runner.run()
+        assertTrue(api.imageCalls.isEmpty())
+    }
+
+    @Test
+    fun aServerGoneDuringTheStillsMarksNothingAsDone() = runTest {
+        episodeOnStick("e1", 1)
+        episodeOnStick("e2", 2)
+        api.stills = { throw ApiException("unreachable", "weg") }
+        runner.run()
+        assertEquals(1, api.imageCalls.size)
+
+        api.stills = { id -> "still-$id".encodeToByteArray() }
+        now += 11.minutes.inWholeMilliseconds
+        runner.run()
+        assertNotNull(stick.root.at("Serien/Babylon Berlin/Staffel 01/S01E01 - Folge 1.jpg"))
+        assertNotNull(stick.root.at("Serien/Babylon Berlin/Staffel 01/S01E02 - Folge 2.jpg"))
+    }
+
+    @Test
+    fun aStickFailingDuringTheStillsDoesNotEndTheRun() = runTest {
+        episodeOnStick("e1", 1)
+        api.add("b", "Beta", state = "transcoding")
+        api.stills = { "still".encodeToByteArray() }
+        stick.refused = ".jpg"
+        assertEquals(RunResult.DONE, runner.run())
+        // The files still being made get their later run; nothing shows as transferring.
+        assertEquals(listOf(30.seconds), trigger.laters)
+        assertNull(runner.status.value.transfer)
     }
 }

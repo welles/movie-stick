@@ -351,20 +351,29 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
     }
 
     /** Stills for episodes put on the stick before they came along (or whose still failed): [missing] maps the
-     *  episodes' json uris to their ids. At most [limit] tries; returns the ids tried. */
+     *  episodes' json uris to their ids. At most [limit] requests; returns the ids the server answered for (still
+     *  written, or none in Jellyfin), so those are not asked for again. Stops when the server is gone or wants a
+     *  login; errors of the stick go to the caller. */
     suspend fun addStills(missing: Map<String, String>, root: StickNode, writer: StickWriter, limit: Int): Set<String> = withContext(Dispatchers.IO) {
-        val tried = mutableSetOf<String>()
+        val answered = mutableSetOf<String>()
+        var requests = 0
         root.child(StickIndexer.SERIES)?.children()?.filter { it.isDirectory }?.forEach { series ->
             series.children().filter { it.isDirectory }.forEach { season ->
                 for (json in season.children().filter { it.uri in missing }) {
-                    if (tried.size >= limit) return@withContext tried
+                    if (requests >= limit) return@withContext answered
                     val id = missing.getValue(json.uri)
-                    tried += id
-                    optional { still(season, json.name.substringBeforeLast('.') + ".jpg", id, writer) }
+                    requests++
+                    try {
+                        still(season, json.name.substringBeforeLast('.') + ".jpg", id, writer)
+                        answered += id
+                    } catch (e: ApiException) {
+                        if (e.needsLogin || e.code == "unreachable") return@withContext answered
+                        // Another server error: again with a later run.
+                    }
                 }
             }
         }
-        tried
+        answered
     }
 
     private suspend fun still(folder: StickNode, name: String, itemId: String, writer: StickWriter) {
