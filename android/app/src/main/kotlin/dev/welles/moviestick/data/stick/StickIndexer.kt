@@ -48,7 +48,8 @@ object StickIndexer {
                     parsed += metadata.name.substringBeforeLast('.')
                     val video = byBase[metadata.name.substringBeforeLast('.')]?.firstOrNull { it.extension in videoExtensions }
                     if (video != null) {
-                        titles += StickTitle(item, video.uri, null, metadata.uri, video.length)
+                        val still = byBase[metadata.name.substringBeforeLast('.')]?.firstOrNull { it.extension == "jpg" }
+                        titles += StickTitle(item, video.uri, still?.uri, metadata.uri, video.length)
                         seriesId = seriesId ?: item.item.seriesId
                         item.item.seasonNumber?.let { number ->
                             files.firstOrNull { it.name == "poster.jpg" }?.let { seasonPosters[number] = it.uri }

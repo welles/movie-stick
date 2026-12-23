@@ -41,6 +41,8 @@ class StickEraserTest {
                     file("S01E01 - Folge 1.json", episode("e1", 1, 1))
                     file("S01E02 - Folge 2.mkv", length = 500)
                     file("S01E02 - Folge 2.json", episode("e2", 1, 2))
+                    file("S01E02 - Folge 2.jpg", "x")
+                    file("S01E01 - Folge 1.jpg", "x")
                 }
                 dir("Staffel 02") {
                     file("S02E01 - Folge 1.mkv", length = 500)
@@ -98,6 +100,8 @@ class StickEraserTest {
         assertNotNull(root.at("Serien/Babylon Berlin/Staffel 01/S01E01 - Folge 1.mkv"))
         assertNotNull(root.at("Serien/Babylon Berlin/Staffel 01/poster.jpg"))
         assertNull(root.at("Serien/Babylon Berlin/Staffel 01/S01E02 - Folge 2.json"))
+        assertNull(root.at("Serien/Babylon Berlin/Staffel 01/S01E02 - Folge 2.jpg"))
+        assertNotNull(root.at("Serien/Babylon Berlin/Staffel 01/S01E01 - Folge 1.jpg"))
     }
 
     @Test

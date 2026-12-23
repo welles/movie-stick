@@ -2,7 +2,9 @@ package dev.welles.moviestick.data.download
 
 import dev.welles.moviestick.data.api.ApiException
 import dev.welles.moviestick.data.api.JobInfo
+import dev.welles.moviestick.data.stick.StickNode
 import dev.welles.moviestick.data.stick.StickState
+import dev.welles.moviestick.data.stick.StickWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +71,9 @@ class DownloadRunner(
 
     /** Jobs that did not fit, with the free bytes then. */
     private val tooBig = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Episodes whose still was looked for in this process (Jellyfin may have none): not asked for again. */
+    private val stillsTried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /** Cancels a job: [cancelAtServer] tells the server; a transfer of it stops, and its part file goes, also when
      *  it is not being transferred now (interrupted earlier). If [cancelAtServer] fails, nothing changes. */
@@ -270,6 +275,7 @@ class DownloadRunner(
                 return if (e.needsLogin) RunResult.DONE else missed(1.minutes, keepWaiting)
             }
         }
+        if (fresh) addStills(root, writer)
         pause(if (full) FULL else null)
         if (jobs.none { it.state == "queued" || it.state == "transcoding" }) return RunResult.DONE
         // Files still being made: look again soon. A caller polling itself needs no later run: WorkManager runs a
@@ -332,6 +338,15 @@ class DownloadRunner(
         }
     }
 
+    private suspend fun addStills(root: StickNode, writer: StickWriter) {
+        val content = (stick.state.value as? StickState.Ready)?.content ?: return
+        val missing = content.titles.filter { it.isEpisode && it.posterUri == null && it.id !in stillsTried }
+            .associate { it.metadataUri to it.id }
+        if (missing.isEmpty()) return
+        stillsTried += downloader.addStills(missing, root, writer, STILLS_PER_RUN)
+        stick.scan()
+    }
+
     private fun clean(jobs: List<JobInfo>, ready: StickState.Ready) {
         val leftovers = DownloadPlan.leftovers(ready.content.incomplete, session.deviceId, jobs, clock())
         if (leftovers.isEmpty()) return
@@ -362,6 +377,7 @@ class DownloadRunner(
         const val MAX_MISSES = 10
         /** How often a run without anything to transfer reads the stick (report, leftovers). */
         const val SCAN_INTERVAL = 10 * 60 * 1000L
+        const val STILLS_PER_RUN = 40
         /** How long after the server last answered a miss counts as a gap. */
         const val GAP_WINDOW = 10 * 60 * 1000L
         /** A write failing with less free than this counts as a full stick. */

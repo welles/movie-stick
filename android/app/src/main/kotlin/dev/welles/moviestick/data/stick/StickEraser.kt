@@ -35,6 +35,8 @@ object StickEraser {
                 if (!writer.delete(video)) continue
                 deleted += title.id
                 files.firstOrNull { it.uri == title.metadataUri }?.let { writer.delete(it) }
+                // An episode's still has its video's name (also when the saved index does not know it yet).
+                if (title.isEpisode) files.firstOrNull { it.name == video.name.substringBeforeLast('.') + ".jpg" }?.let { writer.delete(it) }
             }
             return true
         }
@@ -80,9 +82,9 @@ object StickEraser {
         if (folder.children().isEmpty()) writer.delete(folder)
     }
 
-    /** A title's json without its video (the stick went away between the two deletes): the index ignores it. */
+    /** A title's json or episode still without its video (the stick went away between the deletes): the index ignores it. */
     private fun orphan(node: StickNode, folder: List<StickNode>): Boolean {
-        if (!node.name.endsWith(".json")) return false
+        if (!node.name.endsWith(".json") && !(node.name.endsWith(".jpg") && node.name != POSTER)) return false
         val videos = folder.filter { (it.name.endsWith(".mkv") || it.name.endsWith(".mp4")) && !it.name.startsWith(".") }
         return if (node.name == "item.json") videos.isEmpty()
         else videos.none { it.name.substringBeforeLast('.') == node.name.substringBeforeLast('.') }

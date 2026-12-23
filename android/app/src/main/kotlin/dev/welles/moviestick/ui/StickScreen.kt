@@ -207,7 +207,7 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                         tile(
                             episode,
                             "${meta.episodeNumber ?: 0}. ${meta.name}",
-                            meta.seasonNumber?.let { series?.seasonPosters?.get(it) } ?: series?.posterUri,
+                            episode.posterUri ?: meta.seasonNumber?.let { series?.seasonPosters?.get(it) } ?: series?.posterUri,
                             subtitle = episodeSubtitle(meta.runtimeSeconds, progress[episode.id]),
                         )
                     },
@@ -380,7 +380,7 @@ private fun ContinueRow(titles: List<StickTitle>, progress: Map<String, Progress
         items(titles, key = { it.id }) { title ->
             val meta = title.item.item
             val series = meta.seriesId?.let { id -> content.series.firstOrNull { it.info.jellyfinId == id } }
-            val image = if (title.isEpisode) meta.seasonNumber?.let { series?.seasonPosters?.get(it) } ?: series?.posterUri else title.posterUri
+            val image = if (title.isEpisode) title.posterUri ?: meta.seasonNumber?.let { series?.seasonPosters?.get(it) } ?: series?.posterUri else title.posterUri
             val state = progress[title.id]
             Column(Modifier.width(220.dp).clickable { onClick(title) }) {
                 Box(
