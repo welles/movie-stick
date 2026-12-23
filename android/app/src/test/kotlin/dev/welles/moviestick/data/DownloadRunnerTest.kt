@@ -515,4 +515,38 @@ class DownloadRunnerTest {
         assertEquals(listOf(30.seconds), trigger.laters)
         assertNull(runner.status.value.transfer)
     }
+
+    @Test
+    fun afterAServerErrorTheStillsWaitAndWithoutNewStillsTheStickIsNotReadAgain() = runTest {
+        episodeOnStick("e1", 1)
+        api.stills = { throw ApiException("broken", "Kaputt", 502) }
+        runner.run()
+        val scans = stick.scans
+        assertEquals(1, api.imageCalls.size)
+
+        // Within the pause: not asked, and nothing written, so no further read for the stills.
+        now += 5.minutes.inWholeMilliseconds
+        api.stills = { null }
+        runner.run()
+        assertEquals(1, api.imageCalls.size)
+        assertEquals(scans, stick.scans)
+
+        // After it: asked; Jellyfin has none, so the stick is not read again.
+        now += 6.minutes.inWholeMilliseconds
+        runner.run()
+        assertEquals(2, api.imageCalls.size)
+        assertEquals(scans + 1, stick.scans)
+    }
+
+    @Test
+    fun anotherStickWithTheSameEpisodesIsAskedForAgain() = runTest {
+        episodeOnStick("e1", 1)
+        runner.run()
+        assertEquals(1, api.imageCalls.size)
+
+        stick.stickId = "other"
+        now += 11.minutes.inWholeMilliseconds
+        runner.run()
+        assertEquals(2, api.imageCalls.size)
+    }
 }

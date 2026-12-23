@@ -55,6 +55,6 @@ class DownloadPlanTest {
     @Test
     fun titleNamesEpisodes() {
         val episode = JobInfo("1", "e", "s", "episode", "Folge", "Babylon Berlin", 1, 2, "ready")
-        assertEquals("Babylon Berlin – S01E02", DownloadPlan.title(episode))
+        assertEquals("Babylon Berlin · Staffel 1, Folge 2", DownloadPlan.title(episode))
     }
 }
