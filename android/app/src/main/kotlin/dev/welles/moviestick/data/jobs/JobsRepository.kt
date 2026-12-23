@@ -43,11 +43,14 @@ class JobsRepository(
         if (!online || session.token == null) return
         // Polls and actions may meet: one request at a time, the later caller gets the fresh list.
         refreshing.withLock {
+            val asked = owner()
             val jobs = try {
                 api.jobs()
             } catch (e: ApiException) {
                 return
             }
+            // Logged out or switched meanwhile: the answer is the earlier account's.
+            if (owner() != asked || session.token == null) return
             _jobs.value = jobs
             // Files got ready while no run waits for them (the next "later" run may be minutes away): start one, at
             // most once a minute.
@@ -58,6 +61,8 @@ class JobsRepository(
             }
         }
     }
+
+    private fun owner() = session.account.value?.userId to session.serverUrlFlow.value
 
     /** Cancels on the server (and the transfer if it is this job's); throws the server's message. */
     suspend fun cancel(job: JobInfo) {

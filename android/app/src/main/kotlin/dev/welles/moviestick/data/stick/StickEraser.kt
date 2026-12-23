@@ -49,7 +49,7 @@ object StickEraser {
         root.child(StickIndexer.SERIES)?.children()?.filter { it.isDirectory }?.forEach { series ->
             series.children().filter { it.isDirectory }.forEach { season ->
                 eraseIn(season)
-                if (tidy) removeIfOnly(season, writer, setOf(POSTER))
+                if (tidy) removeIfOnly(season, writer, setOf(POSTER), stills = true)
             }
             if (tidy) removeIfOnly(series, writer, setOf(POSTER, SERIES_FILE))
         }
@@ -75,22 +75,25 @@ object StickEraser {
         if (onStick != null) ids.count { it !in onStick } else ids.size - (found - deleted)
 
     /** Deletes [folder] if it holds nothing but files named in [disposable] (those go first). */
-    private fun removeIfOnly(folder: StickNode, writer: StickWriter, disposable: Set<String>) {
+    private fun removeIfOnly(folder: StickNode, writer: StickWriter, disposable: Set<String>, stills: Boolean = false) {
         val left = folder.children()
-        if (left.any { it.isDirectory || !(it.name in disposable || orphan(it, left)) }) return
+        if (left.any { it.isDirectory || !(it.name in disposable || orphan(it, left, stills)) }) return
         left.forEach { writer.delete(it) }
         if (folder.children().isEmpty()) writer.delete(folder)
     }
 
-    /** A title's json or episode still without its video (the stick went away between the deletes): the index ignores it. */
-    private fun orphan(node: StickNode, folder: List<StickNode>): Boolean {
-        if (!node.name.endsWith(".json") && !(node.name.endsWith(".jpg") && node.name != POSTER)) return false
+    /** A title's json without its video (the stick went away between the deletes): the index ignores it. With
+     *  [stills] (season folders) also an episode's still; other pictures someone put there stay. */
+    private fun orphan(node: StickNode, folder: List<StickNode>, stills: Boolean): Boolean {
+        val still = stills && node.name.endsWith(".jpg") && EPISODE.containsMatchIn(node.name)
+        if (!node.name.endsWith(".json") && !still) return false
         val videos = folder.filter { (it.name.endsWith(".mkv") || it.name.endsWith(".mp4")) && !it.name.startsWith(".") }
         return if (node.name == "item.json") videos.isEmpty()
         else videos.none { it.name.substringBeforeLast('.') == node.name.substringBeforeLast('.') }
     }
 
     private const val POSTER = "poster.jpg"
+    private val EPISODE = Regex("""^S\d+E\d+""")
     private const val SERIES_FILE = "series.json"
     private const val COLLECTION_FILE = "collection.json"
 }

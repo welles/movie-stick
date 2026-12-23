@@ -184,4 +184,15 @@ class StickEraserTest {
         // No fresh read: c and b were found, only b deleted; a was not on the stick at all.
         assertEquals(2, StickEraser.offStick(ids, onStick = null, found = 2, deleted = 1))
     }
+
+    @Test
+    fun `pictures someone put on the stick stay, a lone episode still goes with its season`() {
+        val root = stick()
+        root.at("Filme/Das Boot (1981)")!!.file("fanart.jpg", "x")
+        // A still whose video went earlier (the stick was pulled between the deletes).
+        root.at("Serien/Babylon Berlin/Staffel 02")!!.file("S02E05 - Folge 5.jpg", "x")
+        erase(root, "m1", "e3")
+        assertNotNull(root.at("Filme/Das Boot (1981)/fanart.jpg"))
+        assertNull(root.at("Serien/Babylon Berlin/Staffel 02"))
+    }
 }

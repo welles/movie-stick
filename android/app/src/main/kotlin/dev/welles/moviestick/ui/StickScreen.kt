@@ -243,10 +243,10 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                     Section.Series -> "Noch keine Serien auf dem Stick".takeIf { content.series.isEmpty() }
                     Section.Collections -> "Noch keine Sammlungen auf dem Stick".takeIf { content.collections.isEmpty() }
                 }?.let { empty ?: it }
-                if (emptyText != null) PosterGrid(emptyList(), header = header, emptyText = emptyText)
-                else when (section) {
-                    Section.Movies -> PosterGrid(content.movies.map(::movieTile), header = header)
-                    Section.Series -> PosterGrid(header = header, tiles = content.series.map { s ->
+                // One grid for all sections: switching keeps the place (the pills stay where they were tapped).
+                val tiles = if (emptyText != null) emptyList() else when (section) {
+                    Section.Movies -> content.movies.map(::movieTile)
+                    Section.Series -> content.series.map { s ->
                         val episodes = content.episodes(s.info.jellyfinId)
                         val count = episodes.size
                         Tile(
@@ -257,16 +257,17 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                             watched = episodes.isNotEmpty() && episodes.all { progress[it.id]?.played == true },
                             onLongClick = { deleteRequest = DeleteRequest("„${s.info.name}“ ganz vom Stick löschen?", episodes) },
                         ) { openSeries = s.info.jellyfinId }
-                    })
-                    Section.Collections -> PosterGrid(header = header, tiles = content.collections.map { c ->
+                    }
+                    Section.Collections -> content.collections.map { c ->
                         val here = c.info.movieIds.count { id -> content.titles.any { it.id == id } }
                         Tile(c.info.jellyfinId, c.info.name, c.posterUri, subtitle = "$here von ${maxOf(c.info.total, here)} Filmen", onLongClick = {
                             deleteRequest = DeleteRequest("Sammlung „${c.info.name}“ vom Stick löschen?", content.collectionMovies(c.info.jellyfinId))
                         }) {
                             openCollection = c.info.jellyfinId
                         }
-                    })
+                    }
                 }
+                PosterGrid(tiles, header = header, emptyText = emptyText)
             }
         }
     }

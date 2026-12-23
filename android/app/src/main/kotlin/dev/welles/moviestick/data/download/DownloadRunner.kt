@@ -275,7 +275,18 @@ class DownloadRunner(
                 return if (e.needsLogin) RunResult.DONE else missed(1.minutes, keepWaiting)
             }
         }
-        if (fresh) addStills(root, writer)
+        if (fresh) {
+            // The last transfer is over: not shown as running while the stills come.
+            _status.update { it.copy(transfer = null) }
+            // Only an extra: never changes how the run ends (a stick pulled meanwhile shows with the next run).
+            try {
+                addStills(root, writer)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("Adding episode stills failed", e)
+            }
+        }
         pause(if (full) FULL else null)
         if (jobs.none { it.state == "queued" || it.state == "transcoding" }) return RunResult.DONE
         // Files still being made: look again soon. A caller polling itself needs no later run: WorkManager runs a
