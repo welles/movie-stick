@@ -28,6 +28,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +46,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.welles.moviestick.data.home.Place
 import dev.welles.moviestick.data.jobs.JobLines
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The tabs (spec 6.2): what is on the stick, the jobs, choosing, settings. [title] heads the page. */
 enum class Tab(val label: String, val title: String) {
@@ -80,15 +83,17 @@ fun AppShell() {
     val pending = if (atHome) JobLines.pending(jobs, downloads) else 0
     // The jobs while the app is in the foreground at home and logged in: often while something moves, else seldom
     // (a job chosen on another device of the account shows up).
-    // A change of pace starts the loop again: a job just chosen moves to the short wait at once.
     val busy = pending > 0 || downloads.transfer != null
+    val busyNow by rememberUpdatedState(busy)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, place == Place.Home, account?.userId, busy) {
+    LaunchedEffect(lifecycle, place == Place.Home, account?.userId) {
         if (place != Place.Home || account == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 jobsVm.refresh()
-                delay(if (busy) 3_000 else 20_000)
+                // The pace after this answer; a job chosen meanwhile (something starts to move) ends the long wait.
+                val was = busyNow
+                withTimeoutOrNull(if (was) 3_000L else 20_000L) { snapshotFlow { busyNow }.first { it && !was } }
             }
         }
     }
