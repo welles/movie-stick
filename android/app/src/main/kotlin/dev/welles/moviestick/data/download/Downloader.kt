@@ -323,6 +323,8 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                 optional { poster(series, meta.seriesId, writer) }
             }
             meta.seasonId?.let { seasonId -> optional { poster(place.folder, seasonId, writer) } }
+            // The episode's own still, next to its video under the same name.
+            optional { still(place.folder, place.metadataName.substringBeforeLast('.') + ".jpg", meta.jellyfinId, writer) }
         } else {
             optional { poster(place.folder, meta.jellyfinId, writer) }
         }
@@ -348,6 +350,29 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
         writer.writeBytes(folder, "poster.jpg", bytes, "image/jpeg")
     }
 
+    /** Stills for episodes put on the stick before they came along (or whose still failed): [missing] maps the
+     *  episodes' json uris to their ids. At most [limit] tries; returns the ids tried. */
+    suspend fun addStills(missing: Map<String, String>, root: StickNode, writer: StickWriter, limit: Int): Set<String> = withContext(Dispatchers.IO) {
+        val tried = mutableSetOf<String>()
+        root.child(StickIndexer.SERIES)?.children()?.filter { it.isDirectory }?.forEach { series ->
+            series.children().filter { it.isDirectory }.forEach { season ->
+                for (json in season.children().filter { it.uri in missing }) {
+                    if (tried.size >= limit) return@withContext tried
+                    val id = missing.getValue(json.uri)
+                    tried += id
+                    optional { still(season, json.name.substringBeforeLast('.') + ".jpg", id, writer) }
+                }
+            }
+        }
+        tried
+    }
+
+    private suspend fun still(folder: StickNode, name: String, itemId: String, writer: StickWriter) {
+        if (folder.child(name) != null) return
+        val bytes = api.image(itemId, STILL_WIDTH) ?: return
+        writer.writeBytes(folder, name, bytes, "image/jpeg")
+    }
+
     private suspend fun optional(block: suspend () -> Unit) {
         try {
             block()
@@ -363,6 +388,7 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
 
     private companion object {
         const val UNKNOWN_OWNER = "?"
+        const val STILL_WIDTH = 640
         const val BUFFER = 256 * 1024
         const val PROGRESS_STEP = 4L * 1024 * 1024
         /** Kept free beyond the file (file system, json and posters). */

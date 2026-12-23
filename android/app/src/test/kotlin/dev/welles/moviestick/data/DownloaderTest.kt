@@ -119,6 +119,24 @@ class DownloaderTest {
         val indexed = StickIndexer.index(root, "s")
         assertEquals(listOf("s9"), indexed.series.map { it.info.jellyfinId })
         assertEquals(1, indexed.episodes("s9").size)
+        // The episode's own still next to its video.
+        assertEquals("poster-e1", root.at("$season/S01E01 - Folge 1.jpg")!!.readText())
+        assertNotNull(indexed.episodes("s9").single().posterUri)
+    }
+
+    @Test
+    fun stillsComeLaterForEpisodesWithout() = runTest {
+        val root = stick()
+        val downloader = Downloader(FakeApi(episode()), device)
+        downloader.download(job(), root, MemoryWriter(root = root))
+        val season = "Serien/Babylon Berlin/Staffel 01"
+        root.at(season)!!.let { folder -> MemoryWriter(root = root).delete(folder.child("S01E01 - Folge 1.jpg")!!) }
+        val title = StickIndexer.index(root, "s").episodes("s9").single()
+        assertEquals(null, title.posterUri)
+
+        val tried = downloader.addStills(mapOf(title.metadataUri to title.id), root, MemoryWriter(root = root), limit = 10)
+        assertEquals(setOf("e1"), tried)
+        assertEquals("poster-e1", root.at("$season/S01E01 - Folge 1.jpg")!!.readText())
     }
 
     @Test

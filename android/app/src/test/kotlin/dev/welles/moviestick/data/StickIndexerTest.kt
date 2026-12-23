@@ -42,6 +42,7 @@ class StickIndexerTest {
                     file("S01E02 - Folge 2.mkv", length = 500)
                     file("S01E02 - Folge 2.json", item("e2", "Folge 2", "episode", ""","seriesId":"s9","seriesName":"Babylon Berlin","seasonNumber":1,"episodeNumber":2"""))
                     file("S01E01 - Folge 1.mkv", length = 500)
+                    file("S01E01 - Folge 1.jpg", "x")
                     file("S01E01 - Folge 1.json", item("e1", "Folge 1", "episode", ""","seriesId":"s9","seriesName":"Babylon Berlin","seasonNumber":1,"episodeNumber":1"""))
                     file("S01E03 - Folge 3.mkv", length = 500)
                 }
@@ -70,6 +71,8 @@ class StickIndexerTest {
         assertEquals(listOf("Babylon Berlin"), content.series.map { it.info.name })
         assertEquals(listOf(1, 2), content.episodes("s9").map { it.item.item.episodeNumber })
         assertEquals(setOf(1), content.series.single().seasonPosters.keys)
+        // An episode's own still, if it has one.
+        assertEquals(listOf(true, false), content.episodes("s9").map { it.posterUri?.endsWith("S01E01 - Folge 1.jpg") == true })
 
         // Only collections with a movie on the stick.
         assertEquals(listOf("Boot Filmreihe"), content.collections.map { it.info.name })

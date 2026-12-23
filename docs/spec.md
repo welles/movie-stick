@@ -236,6 +236,7 @@ Der Dienst ist nur im Heimnetz erreichbar und verlangt zusätzlich das Geräte-T
         Staffel 01/
           S01E01 - Folge 1.mkv
           S01E01 - Folge 1.json
+          S01E01 - Folge 1.jpg             Bild der Folge (fehlt, wenn Jellyfin keins hat)
           poster.jpg
     Sammlungen/
       Indiana Jones Filmreihe/
