@@ -359,7 +359,8 @@ class DownloadRunner(
         val content = (stick.state.value as? StickState.Ready)?.content ?: return
         if (clock() < stillsPausedUntil) return
         val key = { id: String -> "${content.stickId}/$id" }
-        val missing = content.titles.filter { it.isEpisode && it.posterUri == null && key(it.id) !in stillsTried }
+        // Only episodes in a season folder (an episode without series lies under the movies, with its poster).
+        val missing = content.titles.filter { it.isEpisode && it.item.item.seriesId != null && it.posterUri == null && key(it.id) !in stillsTried }
             .associate { it.metadataUri to it.id }
         if (missing.isEmpty()) return
         val result = downloader.addStills(missing, root, writer, STILLS_PER_RUN)
