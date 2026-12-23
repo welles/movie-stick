@@ -29,9 +29,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Choosing from Jellyfin (spec 3.2): lists with search and sort, details, choosing for the stick, the jobs. */
+/** Choosing from Jellyfin (spec 3.2): lists with search and sort, details, choosing for the stick. */
 class CatalogViewModel(private val container: AppContainer) : ViewModel() {
-    enum class Section(val label: String) { Movies("Filme"), Series("Serien"), Collections("Sammlungen"), Jobs("Aufträge") }
+    enum class Section(val label: String) { Movies("Filme"), Series("Serien"), Collections("Sammlungen") }
     enum class Sort(val key: String, val label: String) { Added("added", "Neueste"), Name("name", "A–Z") }
 
     data class ListState(
@@ -77,8 +77,8 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     /** Opened titles, the last one shown (a movie opened from a collection lies on top of it). */
     val stack = mutableStateListOf<Detail>()
 
-    private val _jobs = MutableStateFlow<List<JobInfo>>(emptyList())
-    val jobs: StateFlow<List<JobInfo>> = _jobs.asStateFlow()
+    /** The jobs (polled by the shell), for the badges on the tiles and the space check. */
+    val jobs: StateFlow<List<JobInfo>> = container.jobs.jobs
     val downloads: StateFlow<DownloadStatus> = container.downloads.status
     val stick: StateFlow<StickState> = container.stick.state
 
@@ -115,8 +115,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         if (!online) return
         // Titles opened while it was not known.
         stack.filter { it.details == null }.forEach { loadDetail(it.item) }
-        if (section == Section.Jobs) refreshJobs()
-        else if ((_list.value.items.isEmpty() && !_list.value.loading) || search.trim() != searched) reload()
+        if ((_list.value.items.isEmpty() && !_list.value.loading) || search.trim() != searched) reload()
     }
 
     private fun notYet() {
@@ -132,7 +131,6 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
             return
         }
         loading?.cancel()
-        if (section == Section.Jobs) return refreshJobs()
         searched = search.trim()
         _list.value = ListState(loading = true)
         gridState.requestScrollToItem(0)
@@ -158,7 +156,6 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
                 Section.Movies -> api.movies(query, sort.key, start, PAGE)
                 Section.Series -> api.shows(query, sort.key, start, PAGE)
                 Section.Collections -> api.collections(query, sort.key, start, PAGE)
-                Section.Jobs -> return
             }
             // A title added meanwhile shifts the pages: no item twice (the grid keys by id).
             _list.update { ListState(((if (start == 0) emptyList() else it.items) + page.items).distinctBy { item -> item.id }, page.total) }
@@ -220,7 +217,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         if (!online) return notYet()
         _spaceWarning.value = null
         val free = (container.stick.state.value as? StickState.Ready)?.freeBytes
-        val needed = (estimate?.estimatedBytes ?: 0) + _jobs.value.filter { it.isOpen }.sumOf { it.bytes }
+        val needed = (estimate?.estimatedBytes ?: 0) + jobs.value.filter { it.isOpen }.sumOf { it.bytes }
         if (!force && free != null && needed > free) {
             _spaceWarning.value = SpaceWarning(itemId, needed, free)
             return
@@ -236,7 +233,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
                     else -> "${created.created.size} Titel kommen auf den Stick"
                 }
                 container.scheduler.now()
-                refreshJobs()
+                container.jobs.refresh()
                 stack.toList().forEach { loadDetail(it.item) }
             } catch (e: ApiException) {
                 _message.value = e.message
@@ -252,54 +249,6 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         _message.value = null
     }
 
-    fun refreshJobs() {
-        if (!online) return
-        viewModelScope.launch {
-            try {
-                val jobs = container.api.jobs()
-                _jobs.value = jobs
-                // Files got ready while no run waits for them (the next "later" run may be minutes away): start one,
-                // at most once a minute.
-                val now = System.currentTimeMillis()
-                if (downloads.value.transfer == null && container.downloads.wouldTransfer(jobs) && now - lastKick > 60_000) {
-                    lastKick = now
-                    container.scheduler.now()
-                }
-            } catch (e: ApiException) {
-                // Shown again with the next poll.
-            }
-        }
-    }
-
-    fun cancel(job: JobInfo) {
-        if (!online) return notYet()
-        viewModelScope.launch {
-            try {
-                container.downloads.cancel(job) { container.api.cancelJob(job.id) }
-                refreshJobs()
-            } catch (e: ApiException) {
-                _message.value = e.message
-            }
-        }
-    }
-
-    /** A failed transfer is tried again here; a file the server could not make is made again there. */
-    fun retry(job: JobInfo) {
-        if (job.id in downloads.value.failed) return container.downloads.retry(job.id)
-        if (!online) return notYet()
-        viewModelScope.launch {
-            try {
-                container.api.retryJob(job.id)
-                container.scheduler.now()
-                refreshJobs()
-            } catch (e: ApiException) {
-                _message.value = e.message
-            }
-        }
-    }
-
-    private var lastKick = 0L
-
     init {
         // Another account or server: its library and play state are others, so nothing of the last one stays. The
         // screen loads again when it shows (after the login).
@@ -311,7 +260,6 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
                     loading?.cancel()
                     _list.value = ListState()
                     stack.clear()
-                    _jobs.value = emptyList()
                     search = ""
                     searched = ""
                 }

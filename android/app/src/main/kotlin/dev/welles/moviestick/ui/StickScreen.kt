@@ -1,5 +1,12 @@
 package dev.welles.moviestick.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -217,17 +224,29 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
             }
             else -> {
                 val continueWatching = remember(content, progress) { ProgressRules.continueWatching(content, progress) }
-                if (continueWatching.isNotEmpty()) ContinueRow(continueWatching, progress, content) { start(it, fromStart = false) }
-                SecondaryTabRow(selectedTabIndex = section.ordinal) {
-                    Section.entries.forEach { entry ->
-                        Tab(selected = section == entry, onClick = { section = entry }, text = { Text(entry.label) })
+                // Scrolls as one: the stage, what else was started, the sections and their posters.
+                val header: LazyGridScope.() -> Unit = {
+                    continueWatching.firstOrNull()?.let { first ->
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            ContinueHero(first, progress[first.id], content, onResume = { start(first, fromStart = false) }, onFromStart = { start(first, fromStart = true) })
+                        }
+                    }
+                    if (continueWatching.size > 1) item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column { ContinueRow(continueWatching.drop(1), progress, content) { start(it, fromStart = false) } }
+                    }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SectionPills(Section.entries, section, { it.label }, { section = it }, Modifier.padding(top = 4.dp), horizontalPadding = 0.dp)
                     }
                 }
-                when (section) {
-                    Section.Movies -> if (content.movies.isEmpty()) Message(Modifier, empty ?: "Noch keine Filme auf dem Stick")
-                    else PosterGrid(content.movies.map(::movieTile))
-                    Section.Series -> if (content.series.isEmpty()) Message(Modifier, empty ?: "Noch keine Serien auf dem Stick")
-                    else PosterGrid(content.series.map { s ->
+                val emptyText = when (section) {
+                    Section.Movies -> "Noch keine Filme auf dem Stick".takeIf { content.movies.isEmpty() }
+                    Section.Series -> "Noch keine Serien auf dem Stick".takeIf { content.series.isEmpty() }
+                    Section.Collections -> "Noch keine Sammlungen auf dem Stick".takeIf { content.collections.isEmpty() }
+                }?.let { empty ?: it }
+                if (emptyText != null) PosterGrid(emptyList(), header = header, emptyText = emptyText)
+                else when (section) {
+                    Section.Movies -> PosterGrid(content.movies.map(::movieTile), header = header)
+                    Section.Series -> PosterGrid(header = header, tiles = content.series.map { s ->
                         val episodes = content.episodes(s.info.jellyfinId)
                         val count = episodes.size
                         Tile(
@@ -239,8 +258,7 @@ private fun StickContentScreen(app: AppViewModel, stick: StickState.Ready, modif
                             onLongClick = { deleteRequest = DeleteRequest("„${s.info.name}“ ganz vom Stick löschen?", episodes) },
                         ) { openSeries = s.info.jellyfinId }
                     })
-                    Section.Collections -> if (content.collections.isEmpty()) Message(Modifier, empty ?: "Noch keine Sammlungen auf dem Stick")
-                    else PosterGrid(content.collections.map { c ->
+                    Section.Collections -> PosterGrid(header = header, tiles = content.collections.map { c ->
                         val here = c.info.movieIds.count { id -> content.titles.any { it.id == id } }
                         Tile(c.info.jellyfinId, c.info.name, c.posterUri, subtitle = "$here von ${maxOf(c.info.total, here)} Filmen", onLongClick = {
                             deleteRequest = DeleteRequest("Sammlung „${c.info.name}“ vom Stick löschen?", content.collectionMovies(c.info.jellyfinId))
@@ -353,12 +371,12 @@ private fun episodeSubtitle(runtimeSeconds: Double, progress: ProgressEntity?): 
 @Composable
 private fun ContinueRow(titles: List<StickTitle>, progress: Map<String, ProgressEntity>, content: StickContent, onClick: (StickTitle) -> Unit) {
     Text(
-        "Weiterschauen",
+        "Außerdem angefangen",
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
     )
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         items(titles, key = { it.id }) { title ->
             val meta = title.item.item
             val series = meta.seriesId?.let { id -> content.series.firstOrNull { it.info.jellyfinId == id } }
@@ -419,20 +437,37 @@ private data class Tile(
 /** Large poster tiles; as many columns as fit (two on a phone, more on a tablet). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PosterGrid(tiles: List<Tile>, wide: Boolean = false) {
+private fun PosterGrid(
+    tiles: List<Tile>,
+    wide: Boolean = false,
+    header: (LazyGridScope.() -> Unit)? = null,
+    emptyText: String? = null,
+) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (wide) 260.dp else 150.dp),
-        contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        header?.invoke(this)
+        emptyText?.let { text ->
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text,
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                )
+            }
+        }
         items(tiles, key = { it.key }) { tile ->
             Column(Modifier.combinedClickable(onLongClick = tile.onLongClick, onClick = tile.onClick)) {
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(if (wide) 16f / 9f else 2f / 3f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .posterFrame()
                         .background(MaterialTheme.colorScheme.surfaceContainer),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -445,9 +480,9 @@ private fun PosterGrid(tiles: List<Tile>, wide: Boolean = false) {
                         Icon(
                             Icons.Default.CheckCircle,
                             contentDescription = "Gesehen",
-                            tint = Color.White,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(32.dp)
-                                .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(30.dp)
+                                .background(MaterialTheme.colorScheme.tertiaryContainer, CircleShape),
                         )
                     }
                     tile.progress?.let { ProgressStrip(it.toDouble(), Modifier.align(Alignment.BottomCenter)) }
@@ -480,14 +515,92 @@ private fun DetailHeader(title: String, onBack: () -> Unit, onDelete: (() -> Uni
 private fun SpaceBar(stick: StickState.Ready) {
     val free = stick.freeBytes ?: return
     val capacity = stick.capacityBytes?.takeIf { it > 0 } ?: return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        LinearProgressIndicator(progress = { 1f - free.toFloat() / capacity }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(4.dp))
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+    ) {
         Text(
             "${gigabytes(free)} von ${gigabytes(capacity)} GB frei",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        LinearProgressIndicator(
+            progress = { 1f - free.toFloat() / capacity },
+            modifier = Modifier.width(140.dp).height(6.dp),
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
+        )
+    }
+}
+
+/** The stage for the title watched last (spec 3.3): big, with its picture behind, "Fortsetzen" and "Von vorn". */
+@Composable
+private fun ContinueHero(title: StickTitle, state: ProgressEntity?, content: StickContent, onResume: () -> Unit, onFromStart: () -> Unit) {
+    val meta = title.item.item
+    val series = meta.seriesId?.let { id -> content.series.firstOrNull { it.info.jellyfinId == id } }
+    val image = if (title.isEpisode) meta.seasonNumber?.let { series?.seasonPosters?.get(it) } ?: series?.posterUri else title.posterUri
+    val position = state?.positionSeconds ?: 0
+    val left = ((meta.runtimeSeconds - position) / 60).toLong().coerceAtLeast(1)
+    val fraction = (position / meta.runtimeSeconds.coerceAtLeast(1.0)).toFloat().coerceIn(0.02f, 1f)
+    val warm = MaterialTheme.colorScheme.secondaryContainer
+    Box(
+        Modifier.fillMaxWidth().height(230.dp).posterFrame(12.dp, MaterialTheme.shapes.large)
+            .background(Brush.horizontalGradient(listOf(Color(0xFF2A1D12), warm, Color(0xFF7A4A1E)))),
+    ) {
+        // The poster, blurred and wide, as the background (Android 12+ blurs; before, it shows dimmed).
+        if (image != null) {
+            AsyncImage(
+                model = image,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(28.dp),
+                alpha = 0.55f,
+            )
+        }
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Black.copy(alpha = 0.15f)))))
+        androidx.compose.foundation.layout.Row(
+            Modifier.fillMaxSize().padding(22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            Box(Modifier.fillMaxHeight().aspectRatio(2f / 3f).posterFrame(8.dp, RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
+                if (image != null) AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("WEITERSCHAUEN", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(series?.info?.name ?: meta.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOfNotNull(if (title.isEpisode) displayName(title) else null, "noch $left Min.").joinToString(" · "),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(6.dp))
+                androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onResume, modifier = Modifier.heightIn(min = 56.dp)) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Fortsetzen", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = onFromStart,
+                        modifier = Modifier.heightIn(min = 56.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = 0.14f), contentColor = Color.White),
+                    ) { Text("Von vorn", fontSize = 18.sp) }
+                }
+                Spacer(Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth().height(5.dp),
+                    trackColor = Color.White.copy(alpha = 0.2f),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            }
+        }
     }
 }
 
