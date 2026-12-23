@@ -514,6 +514,16 @@ class DownloadRunnerTest {
         // The files still being made get their later run; nothing shows as transferring.
         assertEquals(listOf(30.seconds), trigger.laters)
         assertNull(runner.status.value.transfer)
+
+        // Not asked again before the pause, then written once the stick takes it.
+        assertEquals(1, api.imageCalls.size)
+        now += 5.minutes.inWholeMilliseconds
+        runner.run()
+        assertEquals(1, api.imageCalls.size)
+        stick.refused = null
+        now += 6.minutes.inWholeMilliseconds
+        runner.run()
+        assertNotNull(stick.root.at("Serien/Babylon Berlin/Staffel 01/S01E01 - Folge 1.jpg"))
     }
 
     @Test
