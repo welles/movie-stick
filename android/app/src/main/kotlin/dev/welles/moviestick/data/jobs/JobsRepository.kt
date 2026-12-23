@@ -50,6 +50,8 @@ class JobsRepository(
     val jobs: StateFlow<List<JobInfo>> = _jobs.asStateFlow()
     private val refreshing = Mutex()
     private var lastKick: Long? = null
+    /** Whose jobs [jobs] holds (set under [refreshing]). */
+    private var listOwner: Any? = null
 
     val online: Boolean get() = ports.online
 
@@ -66,6 +68,7 @@ class JobsRepository(
             }
             // Logged out or switched meanwhile: the answer is the earlier account's.
             if (ports.owner != asked || !ports.loggedIn) return
+            listOwner = asked
             _jobs.value = jobs
             // Files got ready while no run waits for them (the next "later" run may be minutes away): start one, at
             // most once a minute.
@@ -97,7 +100,10 @@ class JobsRepository(
     init {
         // Another account or server: its jobs are others.
         scope.launch {
-            ports.owners.distinctUntilChanged().drop(1).collect { _jobs.value = emptyList() }
+            // Under the lock, and only if the list is not already the new owner's (fetched right after the change).
+            ports.owners.distinctUntilChanged().drop(1).collect {
+                refreshing.withLock { if (listOwner != ports.owner) _jobs.value = emptyList() }
+            }
         }
     }
 

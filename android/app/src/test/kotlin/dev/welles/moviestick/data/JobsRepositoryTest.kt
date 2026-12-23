@@ -62,10 +62,9 @@ class JobsRepositoryTest {
         val gate = CompletableDeferred<Unit>()
         ports.answer = { gate.await(); listOf(job("old")) }
         val pending = launch { repository.refresh() }
-        // Switched while the request runs: the list is cleared, and the late answer does not come back.
+        // Switched while the request runs: the late answer is dropped and the old list cleared.
         ports.ownerFlow.value = "b"
         runCurrent()
-        assertEquals(emptyList<JobInfo>(), repository.jobs.value)
         gate.complete(Unit)
         pending.join()
         assertEquals(emptyList<JobInfo>(), repository.jobs.value)
@@ -140,5 +139,18 @@ class JobsRepositoryTest {
         repository.cancel(job("1"))
         assertEquals(listOf("j1"), ports.cancelledHere)
         assertEquals(listOf("cancel j1"), ports.atServer)
+    }
+
+    @Test
+    fun aListFetchedForTheNewAccountStays() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repository()
+        ports.answer = { listOf(job("old")) }
+        repository.refresh()
+        // The clearing after the change does not take the new account's list fetched right after it.
+        ports.answer = { listOf(job("new")) }
+        ports.ownerFlow.value = "b"
+        repository.refresh()
+        runCurrent()
+        assertEquals(listOf("jnew"), repository.jobs.value.map { it.id })
     }
 }

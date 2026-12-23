@@ -36,7 +36,7 @@ object StickEraser {
                 deleted += title.id
                 files.firstOrNull { it.uri == title.metadataUri }?.let { writer.delete(it) }
                 // An episode's still has its video's name (also when the saved index does not know it yet).
-                if (title.isEpisode) files.firstOrNull { it.name == video.name.substringBeforeLast('.') + ".jpg" }?.let { writer.delete(it) }
+                if (title.isEpisode && title.item.item.seriesId != null) files.firstOrNull { it.name == video.name.substringBeforeLast('.') + ".jpg" }?.let { writer.delete(it) }
             }
             return true
         }
