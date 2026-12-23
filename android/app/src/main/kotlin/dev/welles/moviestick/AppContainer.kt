@@ -37,6 +37,7 @@ class AppContainer(context: Context) {
     val scheduler = DownloadScheduler(context)
     val downloads = DownloadRunner(api, session, stick, scheduler)
     val progress = dev.welles.moviestick.data.progress.ProgressRepository(database.progress(), api)
+    val jobs = dev.welles.moviestick.data.jobs.JobsRepository(api, session, home, downloads, scheduler, scope)
     val trackChoices = dev.welles.moviestick.data.progress.TrackChoices(context)
     /** Players started and not stopped (a quick double tap may start two): a loaded update then waits instead of
      *  ending the film. */

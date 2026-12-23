@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -68,15 +69,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import dev.welles.moviestick.data.api.Estimate
 import dev.welles.moviestick.data.api.JobInfo
 import dev.welles.moviestick.data.api.LibraryItem
-import dev.welles.moviestick.data.download.DownloadPlan
-import dev.welles.moviestick.data.download.DownloadStatus
 import dev.welles.moviestick.data.stick.StickState
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -95,17 +91,7 @@ fun CatalogScreen(online: Boolean, modifier: Modifier = Modifier) {
     LaunchedEffect(vm.search) {
         if (vm.search.trim() == vm.searched) return@LaunchedEffect
         delay(400)
-        if (vm.section != CatalogViewModel.Section.Jobs) vm.reload()
-    }
-    // The jobs' state, every few seconds while the screen is visible.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                vm.refreshJobs()
-                delay(3_000)
-            }
-        }
+        vm.reload()
     }
     LaunchedEffect(message) {
         message?.let {
@@ -150,34 +136,25 @@ fun CatalogScreen(online: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun Lists(vm: CatalogViewModel, modifier: Modifier) {
     val jobs by vm.jobs.collectAsStateWithLifecycle()
-    val open = jobs.count { it.isOpen }
     Column(modifier) {
-        SecondaryScrollableTabRow(selectedTabIndex = vm.section.ordinal, edgePadding = 8.dp) {
-            CatalogViewModel.Section.entries.forEach { entry ->
-                val label = if (entry == CatalogViewModel.Section.Jobs && open > 0) "${entry.label} ($open)" else entry.label
-                Tab(selected = vm.section == entry, onClick = { vm.select(entry) }, text = { Text(label) })
+        SectionPills(CatalogViewModel.Section.entries, vm.section, { it.label }, vm::select)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = vm.search,
+                onValueChange = { vm.search = it },
+                placeholder = { Text("Suchen") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = { if (vm.search.isNotEmpty()) IconButton(onClick = { vm.search = "" }) { Icon(Icons.Default.Close, contentDescription = "Leeren") } },
+                singleLine = true,
+                shape = CircleShape,
+                modifier = Modifier.weight(1f),
+            )
+            CatalogViewModel.Sort.entries.forEach { sort ->
+                Spacer(Modifier.width(8.dp))
+                FilterChip(selected = vm.sort == sort, onClick = { vm.sortBy(sort) }, label = { Text(sort.label) }, shape = CircleShape)
             }
         }
-        if (vm.section == CatalogViewModel.Section.Jobs) {
-            JobList(vm, Modifier.fillMaxSize())
-        } else {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = vm.search,
-                    onValueChange = { vm.search = it },
-                    placeholder = { Text("Suchen") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = { if (vm.search.isNotEmpty()) IconButton(onClick = { vm.search = "" }) { Icon(Icons.Default.Close, contentDescription = "Leeren") } },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                CatalogViewModel.Sort.entries.forEach { sort ->
-                    Spacer(Modifier.width(8.dp))
-                    FilterChip(selected = vm.sort == sort, onClick = { vm.sortBy(sort) }, label = { Text(sort.label) })
-                }
-            }
-            CatalogGrid(vm, jobs)
-        }
+        CatalogGrid(vm, jobs)
     }
 }
 
@@ -204,7 +181,7 @@ private fun CatalogGrid(vm: CatalogViewModel, jobs: List<JobInfo>) {
         list.items.isEmpty() -> Message(Modifier, if (vm.search.isBlank()) "Hier ist nichts" else "Nichts gefunden")
         else -> LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(24.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxSize(),
@@ -237,7 +214,7 @@ private fun CatalogGrid(vm: CatalogViewModel, jobs: List<JobInfo>) {
 @Composable
 private fun CatalogTile(vm: CatalogViewModel, item: LibraryItem, badge: String?, onClick: () -> Unit) {
     Column(Modifier.clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).posterFrame()) {
             ServerImage(vm.imageUrl(item.id, item.imageTag, 300), vm.token, item.name, Modifier.fillMaxSize())
             if (item.played) {
                 Icon(
@@ -282,7 +259,7 @@ private fun DetailPane(vm: CatalogViewModel, detail: CatalogViewModel.Detail, mo
             Row(Modifier.padding(horizontal = 16.dp)) {
                 ServerImage(
                     vm.imageUrl(item.id, item.imageTag, 400), vm.token, item.name,
-                    Modifier.width(140.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)),
+                    Modifier.width(140.dp).aspectRatio(2f / 3f).posterFrame(),
                 )
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -388,65 +365,6 @@ private fun notificationPermission(): () -> Unit {
         }
     }
 }
-
-@Composable
-private fun JobList(vm: CatalogViewModel, modifier: Modifier) {
-    val jobs by vm.jobs.collectAsStateWithLifecycle()
-    val status by vm.downloads.collectAsStateWithLifecycle()
-    // Known states only: a cancelled job (or a newer state) is neither open nor on the stick.
-    val open = jobs.filter { it.state in setOf("queued", "transcoding", "ready", "failed") }
-    val done = jobs.filter { it.state == "downloaded" }.takeLast(30).reversed()
-    if (open.isEmpty() && done.isEmpty()) return Message(modifier, "Noch nichts ausgewählt")
-    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 32.dp)) {
-        status.paused?.takeIf { open.any { it.state == "ready" } }?.let { reason ->
-            item {
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text(reason, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
-                }
-            }
-        }
-        items(open, key = { it.id }) { job -> JobRow(vm, job, status) }
-        if (done.isNotEmpty()) {
-            item { Text("Auf dem Stick", Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
-            items(done, key = { it.id }) { job -> JobRow(vm, job, status) }
-        }
-    }
-}
-
-@Composable
-private fun JobRow(vm: CatalogViewModel, job: JobInfo, status: DownloadStatus) {
-    val transfer = status.transfer?.takeIf { it.jobId == job.id }
-    val localError = status.failed[job.id]
-    val (text, progress) = when {
-        transfer != null -> "Wird übertragen (${percent(transfer.done, transfer.total)} %)" to fraction(transfer.done, transfer.total)
-        localError != null -> "Übertragung fehlgeschlagen: $localError" to null
-        job.state == "queued" -> "Wartet" to null
-        job.state == "transcoding" -> "Wird vorbereitet (${((job.progress ?: 0.0) * 100).toInt()} %)" to (job.progress ?: 0.0).toFloat()
-        job.state == "ready" -> "Fertig vorbereitet, wartet auf Übertragung" to null
-        job.state == "failed" -> "Konnte nicht vorbereitet werden" to null
-        else -> "Auf dem Stick" to null
-    }
-    HorizontalDivider()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(DownloadPlan.title(job), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                listOfNotNull(text, job.bytes.takeIf { it > 0 && job.state != "downloaded" }?.let { (if (job.bytesAreEstimate) "ca. " else "") + size(it) }).joinToString(" · "),
-                color = if (localError != null || job.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
-        }
-        if (localError != null || job.state == "failed") {
-            IconButton(onClick = { vm.retry(job) }) { Icon(Icons.Default.Refresh, contentDescription = "Erneut versuchen") }
-        }
-        if (job.state != "downloaded") {
-            IconButton(onClick = { vm.cancel(job) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "Abbrechen") }
-        }
-    }
-}
-
-private fun fraction(done: Long, total: Long): Float = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
-private fun percent(done: Long, total: Long): Int = (fraction(done, total) * 100).toInt()
 
 /** "1,3 GB" or "650 MB". */
 fun size(bytes: Long): String =

@@ -259,8 +259,11 @@ Der Dienst ist nur im Heimnetz erreichbar und verlangt zusätzlich das Geräte-T
 
 ### 6.2 Bildschirme
 
-- **Auf dem Stick** (Start): Weiterschauen, Filme, Serien; Speicherbalken („87 von 233 GB frei“).
-- **Hinzufügen** (nur zu Hause): Filme / Serien / Sammlungen, Suche, Details, Staffelauswahl, „Ganze Sammlung“, Status der Aufträge.
+- Vier Tabs: **Ansehen** (Auf dem Stick), **Aufträge**, **Hinzufügen**, **Einstellungen**. Das Symbol von Aufträge zeigt den Fortschritt des laufenden Auftrags als Ring und die Zahl der offenen als Abzeichen.
+- **Auf dem Stick** (Start): großes „Weiterschauen“ für den zuletzt angefangenen Titel, weitere angefangene darunter, Filme / Serien / Sammlungen; Speicherbalken („87 von 233 GB frei“).
+- **Aufträge** (nur zu Hause): der laufende Auftrag groß mit Poster, Fortschritt und Schritten (Vorbereiten › Auf den Stick übertragen › Fertig), darunter „Als Nächstes“ und „Zuletzt auf den Stick gekommen“; Abbrechen und Wiederholen.
+- **Hinzufügen** (nur zu Hause): Filme / Serien / Sammlungen, Suche, Details, Staffelauswahl, „Ganze Sammlung“.
+- **Statusleiste**: Läuft zu Hause etwas, steht unter „Auf dem Stick“ und „Hinzufügen“ eine Leiste mit dem laufenden Auftrag, seinem Fortschritt, „danach noch N“ und „Alle Aufträge“.
 - **Player**: Vollbild, Querformat, große Bedienelemente, ±10 s per Doppeltipp, Ton- und Untertitelauswahl mit den Spurtiteln aus 4.2 (gut erreichbar, ein Tipp auf „Ton“), Helligkeit/Lautstärke per Wischen, Bildschirm bleibt an.
 - **Anmelden**: Server-Adresse (vorausgefüllt), Benutzername + Passwort oder „Mit Quick Connect anmelden“ (großer Code, wartet auf Bestätigung).
 - **Einstellungen**: Konto (Name, „Abmelden“ bzw. „Anderes Konto“), Qualität, Sprachen, Stick wechseln, „Gesehene löschen“, App-Version und Update, Server-Adresse (unter „Erweitert“). Qualität und Sprachen gelten pro Gerät.
