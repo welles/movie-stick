@@ -65,7 +65,10 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun cancel(job: JobInfo) = act { container.jobs.cancel(job) }
 
-    fun retry(job: JobInfo) = act { container.jobs.retry(job) }
+    // A transfer failed here needs no server: tried again also while the place is still being checked.
+    fun retry(job: JobInfo) {
+        if (container.jobs.failedHere(job)) viewModelScope.launch { container.jobs.retry(job) } else act { container.jobs.retry(job) }
+    }
 
     private fun act(block: suspend () -> Unit) {
         if (!container.jobs.online) {

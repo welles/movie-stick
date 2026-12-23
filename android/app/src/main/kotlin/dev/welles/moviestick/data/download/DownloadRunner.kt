@@ -76,7 +76,7 @@ class DownloadRunner(
      *  again. */
     private val stillsTried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    /** After a server error during the stills: none asked for before this time. */
+    /** After an error of the server or the stick during the stills: none asked for before this time. */
     private var stillsPausedUntil = 0L
 
     /** Cancels a job: [cancelAtServer] tells the server; a transfer of it stops, and its part file goes, also when
@@ -288,6 +288,8 @@ class DownloadRunner(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // The stick could not be read: not again before the pause.
+                stillsPausedUntil = clock() + STILLS_PAUSE
                 log("Adding episode stills failed", e)
             }
         }

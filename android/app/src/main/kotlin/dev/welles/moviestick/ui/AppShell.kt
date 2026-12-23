@@ -74,8 +74,10 @@ fun AppShell() {
     // Also when the app gets home: started away, the check could not reach the server.
     LaunchedEffect(account, place == Place.Home) { if (place == Place.Home) app.checkSession() }
 
-    val current = JobLines.current(jobs, downloads)
-    val pending = JobLines.pending(jobs, downloads)
+    // Away the list is the last one from home: no badge, ring or bar from it (it shows again at home).
+    val atHome = place == Place.Home
+    val current = if (atHome) JobLines.current(jobs, downloads) else null
+    val pending = if (atHome) JobLines.pending(jobs, downloads) else 0
     // The jobs while the app is in the foreground at home and logged in: often while something moves, else seldom
     // (a job chosen on another device of the account shows up).
     // A change of pace starts the loop again: a job just chosen moves to the short wait at once.

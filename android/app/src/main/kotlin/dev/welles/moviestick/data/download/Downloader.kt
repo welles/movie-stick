@@ -351,12 +351,12 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
     }
 
     /** What [addStills] did: the ids the server answered for (still written, or none in Jellyfin), whether a still
-     *  was written, and whether it stopped at a server error. */
+     *  was written, and whether it stopped at an error of the server or the stick. */
     data class StillsResult(val answered: Set<String>, val wrote: Boolean, val failed: Boolean)
 
     /** Stills for episodes put on the stick before they came along (or whose still failed): [missing] maps the
      *  episodes' json uris to their ids. At most [limit] requests; stops at the first server error (gone, a login
-     *  needed, or failing). Errors of the stick go to the caller. */
+     *  needed, or failing) or of the stick (gone, full, a name it refuses). */
     suspend fun addStills(missing: Map<String, String>, root: StickNode, writer: StickWriter, limit: Int): StillsResult = withContext(Dispatchers.IO) {
         val answered = mutableSetOf<String>()
         var wrote = false
@@ -381,7 +381,14 @@ class Downloader(private val api: DownloadApi, private val deviceId: String) {
                     answered += id
                     // The episode may have been deleted meanwhile: no still without its video.
                     if (bytes == null || StickIndexer.videoExtensions.none { season.child("$base.$it") != null }) continue
-                    writer.writeBytes(season, name, bytes, "image/jpeg")
+                    try {
+                        writer.writeBytes(season, name, bytes, "image/jpeg")
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Answered, but not on the stick: asked again after the pause.
+                        return@withContext StillsResult(answered - id, wrote, failed = true)
+                    }
                     wrote = true
                 }
             }

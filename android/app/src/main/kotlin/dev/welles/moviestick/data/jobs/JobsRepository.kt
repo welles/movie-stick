@@ -83,9 +83,12 @@ class JobsRepository(
         refresh()
     }
 
+    /** Whether this job's transfer failed on this device (retried without the server). */
+    fun failedHere(job: JobInfo): Boolean = ports.failedHere(job.id)
+
     /** A failed transfer is tried again here; a file the server could not make is made again there. */
     suspend fun retry(job: JobInfo) {
-        if (ports.failedHere(job.id)) return ports.retryHere(job.id)
+        if (failedHere(job)) return ports.retryHere(job.id)
         ports.retryAtServer(job.id)
         ports.runNow()
         refresh()
