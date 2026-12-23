@@ -546,27 +546,29 @@ private fun ContinueHero(title: StickTitle, state: ProgressEntity?, content: Sti
     val left = ((meta.runtimeSeconds - position) / 60).toLong().coerceAtLeast(1)
     val fraction = (position / meta.runtimeSeconds.coerceAtLeast(1.0)).toFloat().coerceIn(0.02f, 1f)
     val warm = MaterialTheme.colorScheme.secondaryContainer
-    Box(
-        Modifier.fillMaxWidth().height(230.dp).posterFrame(12.dp, MaterialTheme.shapes.large)
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.fillMaxWidth().heightIn(min = 230.dp).posterFrame(12.dp, MaterialTheme.shapes.large)
             .background(Brush.horizontalGradient(listOf(Color(0xFF2A1D12), warm, Color(0xFF7A4A1E)))),
     ) {
+        // On a phone the text and buttons need the width: no poster there, and the buttons may wrap.
+        val narrow = maxWidth < 520.dp
         // The poster, blurred and wide, as the background (Android 12+ blurs; before, it shows dimmed).
         if (image != null) {
             AsyncImage(
                 model = image,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().blur(28.dp),
+                modifier = Modifier.matchParentSize().blur(28.dp),
                 alpha = 0.55f,
             )
         }
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Black.copy(alpha = 0.15f)))))
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Black.copy(alpha = 0.15f)))))
         androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxSize().padding(22.dp),
+            Modifier.fillMaxWidth().heightIn(min = 230.dp).padding(22.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            Box(Modifier.fillMaxHeight().aspectRatio(2f / 3f).posterFrame(8.dp, RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
+            if (!narrow) Box(Modifier.height(186.dp).aspectRatio(2f / 3f).posterFrame(8.dp, RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
                 if (image != null) AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -580,7 +582,7 @@ private fun ContinueHero(title: StickTitle, state: ProgressEntity?, content: Sti
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(6.dp))
-                androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onResume, modifier = Modifier.heightIn(min = 56.dp)) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(8.dp))

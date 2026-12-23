@@ -70,21 +70,21 @@ fun <T> SectionPills(entries: List<T>, selected: T, label: (T) -> String, onSele
 /** The navigation's "Aufträge" icon: a ring with the progress of what happens right now around the download arrow. */
 @Composable
 fun JobsIcon(fraction: Float?, active: Boolean) {
-    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
         if (active) {
             if (fraction != null) {
                 CircularProgressIndicator(
                     progress = { fraction.coerceIn(0.02f, 1f) },
-                    modifier = Modifier.size(30.dp),
-                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.5.dp,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     gapSize = 0.dp,
                 )
             } else {
-                CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 3.dp, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
             }
         }
-        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(if (active) 18.dp else 24.dp))
+        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(if (active) 13.dp else 24.dp))
     }
 }
 
